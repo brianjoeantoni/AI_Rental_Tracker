@@ -4,8 +4,8 @@
   "main": "./index.ts",
   "compatibility_date": "2026-11-27",
   "vars": {
-    "GITHUB_OWNER": "REPLACE_WITH_GITHUB_OWNER",
-    "GITHUB_REPO": "REPLACE_WITH_GITHUB_REPO",
+    "GITHUB_OWNER": "brianjoeantoni",
+    "GITHUB_REPO": "AI_Rental_Tracker",
     "GITHUB_REF": "main"
   },
   "triggers": {

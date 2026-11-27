@@ -18,9 +18,9 @@ export async function onRequest(context) {
     if (request.method === "GET" && route === "/api/summary") {
       const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
       const [snapshot, salad, run, count, scheduled] = await Promise.all([
-        db.prepare("SELECT summary_json FROM cloud_snapshots ORDER BY slot_at DESC LIMIT 1").first(),
+        db.prepare("SELECT summary_json FROM cloud_snapshots ORDER BY captured_at DESC LIMIT 1").first(),
         db.prepare("SELECT data_json FROM cloud_salad ORDER BY updated_at DESC LIMIT 1").first(),
-        db.prepare("SELECT started_at, finished_at, success, errors FROM cloud_runs ORDER BY slot_at DESC LIMIT 1").first(),
+        db.prepare("SELECT started_at, finished_at, success, errors FROM cloud_runs ORDER BY finished_at DESC LIMIT 1").first(),
         db.prepare("SELECT COUNT(*) AS n FROM cloud_snapshots").first(),
         db.prepare("SELECT MIN(slot_at) AS first_slot, MAX(slot_at) AS last_slot, COUNT(*) AS n FROM cloud_snapshots WHERE slot_at >= ? AND substr(slot_at,15,2) IN ('02','17','32','47')").bind(weekAgo).first(),
       ]);
@@ -49,7 +49,7 @@ export async function onRequest(context) {
 
     if (request.method === "GET" && (route === "/api/servers" || route === "/api/export.csv")) {
       const result = await db.prepare(
-        "SELECT s.captured_at, d.rows_json FROM cloud_recent_servers d JOIN cloud_snapshots s ON s.slot_at=d.slot_at ORDER BY d.slot_at DESC LIMIT 1",
+        "SELECT s.captured_at, d.rows_json FROM cloud_recent_servers d JOIN cloud_snapshots s ON s.slot_at=d.slot_at ORDER BY s.captured_at DESC LIMIT 1",
       ).first();
       const rows = result ? JSON.parse(result.rows_json) : [];
       if (route === "/api/servers") return json({ captured_at: result?.captured_at ?? null, servers: rows });

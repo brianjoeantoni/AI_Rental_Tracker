@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "rental-signal",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-11-27",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rental-signal",
+      "database_id": "9aaf73e3-e08c-4e75-89a3-8becd359124d"
+    }
+  ]
+}
