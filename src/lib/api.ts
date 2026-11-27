@@ -1,0 +1,134 @@
+export type Cohort = {
+  servers: number;
+  gpus: number;
+  rented_gpus: number;
+  fully_rented_servers: number;
+  snapshot_occupancy: number | null;
+};
+
+export type ActivePrices = {
+  source_updated_at: string | null;
+  on_demand_mean: number | null;
+  on_demand_median: number | null;
+  on_demand_orders: number | null;
+  on_demand_gpus: number | null;
+  spot_mean: number | null;
+  spot_median: number | null;
+  spot_orders: number | null;
+  spot_gpus: number | null;
+};
+
+export type Summary = {
+  latest: {
+    id: number;
+    captured_at: string;
+    all: Cohort;
+    budget: Cohort;
+    single: Cohort;
+    single_budget: Cohort;
+    single_above_budget: Cohort;
+    active_prices: ActivePrices | null;
+  } | null;
+  salad: {
+    updated_at: string;
+    window_from: string;
+    window_to: string;
+    mean: number | null;
+    p25: number | null;
+    p75: number | null;
+    p99: number | null;
+    work: number | null;
+  } | null;
+  last_run: {
+    started_at: string;
+    finished_at: string | null;
+    success: number;
+    errors: string;
+  } | null;
+  snapshot_count: number;
+  missing_slots_7d?: number;
+};
+
+export type HistoryPoint = {
+  date: string;
+  samples: number;
+  all: number | null;
+  budget: number | null;
+  above: number | null;
+  active_price: number | null;
+};
+
+export type Server = {
+  snapshot_id: number;
+  server_id: number;
+  gpu_count: number;
+  free_gpus: number;
+  posted_usd_per_gpu_hour: number | null;
+  price_source: string | null;
+  ram_gb: number | null;
+  reliability: number | null;
+  country: string | null;
+  rating_count: number | null;
+  max_rental_hours: number | null;
+  net_up_mbps: number | null;
+  net_down_mbps: number | null;
+  cpu: string | null;
+  disk: string | null;
+  cuda_version: string | null;
+};
+
+export type PrlObservation = {
+  id: number;
+  observed_at: string;
+  usd_per_gpu_day: number;
+  source: string;
+  note: string;
+};
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", ...options });
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error(
+      `API returned ${response.status} without JSON. Is the Python backend running?`,
+    );
+  }
+  if (!response.ok) {
+    const message =
+      typeof body === "object" && body && "error" in body
+        ? String(body.error)
+        : `API returned ${response.status}`;
+    throw new Error(message);
+  }
+  return body as T;
+}
+
+export const api = {
+  summary: () => request<Summary>("/api/summary"),
+  history: (days: number) =>
+    request<{ days: number; points: HistoryPoint[] }>(
+      `/api/history?days=${days}`,
+    ),
+  servers: () =>
+    request<{ captured_at: string | null; servers: Server[] }>("/api/servers"),
+  prl: () => request<{ observations: PrlObservation[] }>("/api/prl"),
+  collect: () =>
+    request<{ snapshot_id: number | null; errors: string[] }>("/api/collect", {
+      method: "POST",
+    }),
+  addPrl: (payload: {
+    usd_per_gpu_day: number;
+    source: string;
+    note: string;
+  }, adminToken?: string) =>
+    request<PrlObservation>("/api/prl", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    }),
+};

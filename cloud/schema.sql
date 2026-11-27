@@ -1,0 +1,46 @@
+-- Two years of 15-minute observations and seven days of server-level rows
+-- stay within D1 Free's 500 MB per-database limit. Daily points persist longer.
+CREATE TABLE IF NOT EXISTS cloud_snapshots (
+  slot_at TEXT PRIMARY KEY,
+  captured_at TEXT NOT NULL,
+  server_count INTEGER NOT NULL,
+  gpu_count INTEGER NOT NULL,
+  rented_gpu_count INTEGER NOT NULL,
+  all_occ REAL,
+  budget_occ REAL,
+  above_occ REAL,
+  active_price REAL,
+  summary_json TEXT NOT NULL,
+  price_bands_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_recent_servers (
+  slot_at TEXT PRIMARY KEY REFERENCES cloud_snapshots(slot_at),
+  rows_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_daily (
+  date TEXT PRIMARY KEY,
+  samples INTEGER NOT NULL,
+  all_occ REAL,
+  budget_occ REAL,
+  above_occ REAL,
+  active_price REAL
+);
+CREATE TABLE IF NOT EXISTS cloud_runs (
+  slot_at TEXT PRIMARY KEY,
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL,
+  success INTEGER NOT NULL,
+  errors TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_salad (
+  updated_at TEXT PRIMARY KEY,
+  captured_at TEXT NOT NULL,
+  data_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cloud_prl (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  observed_at TEXT NOT NULL,
+  usd_per_gpu_day REAL NOT NULL,
+  source TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT ''
+);

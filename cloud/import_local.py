@@ -1,0 +1,75 @@
+"""One-time, idempotent import of the existing local SQLite observations to D1."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+
+from collect import DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_batch, d1_payload, price_bands
+import monitor
+
+
+def import_local() -> None:
+    if not monitor.DB_PATH.exists():
+        raise RuntimeError(f"Local database not found: {monitor.DB_PATH}")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    imported = 0
+    with closing(sqlite3.connect(monitor.DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        for snap in conn.execute("SELECT * FROM clore_snapshots ORDER BY captured_at").fetchall():
+            slot = snap["captured_at"]
+            records = conn.execute("SELECT * FROM clore_servers WHERE snapshot_id=? ORDER BY posted_usd_per_gpu_hour", (snap["id"],)).fetchall()
+            if not records:
+                continue
+            rows = [dict(row) for row in records]
+            priced = [row for row in records if row["posted_usd_per_gpu_hour"] is not None]
+            budget = [row for row in priced if row["posted_usd_per_gpu_hour"] <= 0.18]
+            single = [row for row in priced if row["gpu_count"] == 1]
+            single_budget = [row for row in single if row["posted_usd_per_gpu_hour"] <= 0.18]
+            single_above = [row for row in single if row["posted_usd_per_gpu_hour"] > 0.18]
+            active = conn.execute("SELECT * FROM clore_active_prices WHERE snapshot_id=?", (snap["id"],)).fetchone()
+            latest = {
+                "id": snap["id"], "captured_at": slot,
+                "all": monitor.cohort(records), "budget": monitor.cohort(budget),
+                "single": monitor.cohort(single),
+                "single_budget": monitor.cohort(single_budget),
+                "single_above_budget": monitor.cohort(single_above),
+                "active_prices": dict(active) if active else None,
+            }
+            payload = {
+                "slot_at": slot, "captured_at": slot,
+                "server_count": snap["server_count"], "gpu_count": snap["gpu_count"],
+                "rented_gpu_count": snap["rented_gpu_count"],
+                "all_occ": latest["all"]["snapshot_occupancy"],
+                "budget_occ": latest["single_budget"]["snapshot_occupancy"],
+                "above_occ": latest["single_above_budget"]["snapshot_occupancy"],
+                "active_price": (latest["active_prices"] or {}).get("on_demand_mean"),
+                "summary_json": json.dumps(latest, separators=(",", ":")),
+                "price_bands_json": json.dumps(price_bands(rows), separators=(",", ":")),
+            }
+            statements = [d1_payload(SNAPSHOT_SQL, payload)]
+            if datetime.fromisoformat(slot.replace("Z", "+00:00")) >= cutoff:
+                statements.append(d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": json.dumps(rows, separators=(",", ":"))}))
+            statements.append({"sql": DAILY_SQL, "params": [slot[:10]]})
+            d1_batch(statements)
+            imported += 1
+        for salad in conn.execute("SELECT updated_at, captured_at, window_from, window_to, mean, p25, p75, p99, work FROM salad_rates").fetchall():
+            salad_dict = dict(salad)
+            d1_batch([d1_payload("""
+                WITH payload(j) AS (SELECT ?)
+                INSERT INTO cloud_salad(updated_at,captured_at,data_json)
+                SELECT json_extract(j,'$.updated_at'), json_extract(j,'$.captured_at'),
+                       json_extract(j,'$.data_json') FROM payload WHERE 1
+                ON CONFLICT(updated_at) DO NOTHING
+            """, {
+                "updated_at": salad_dict["updated_at"],
+                "captured_at": salad_dict["captured_at"],
+                "data_json": json.dumps(salad_dict, separators=(",", ":")),
+            })])
+    print(f"Imported {imported} local snapshots; rerunning is safe")
+
+
+if __name__ == "__main__":
+    import_local()

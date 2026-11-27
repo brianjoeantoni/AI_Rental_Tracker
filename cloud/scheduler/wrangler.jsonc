@@ -1,0 +1,14 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "rental-signal-scheduler",
+  "main": "./index.ts",
+  "compatibility_date": "2026-11-27",
+  "vars": {
+    "GITHUB_OWNER": "REPLACE_WITH_GITHUB_OWNER",
+    "GITHUB_REPO": "REPLACE_WITH_GITHUB_REPO",
+    "GITHUB_REF": "main"
+  },
+  "triggers": {
+    "crons": ["2,17,32,47 * * * *"]
+  }
+}

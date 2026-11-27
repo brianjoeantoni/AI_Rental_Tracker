@@ -1,0 +1,123 @@
+"""Small contract tests for history retention and idempotent daily rollups."""
+
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import collect
+import import_local
+from collect import DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_payload, price_bands
+
+
+class CloudStorageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.executescript((Path(__file__).parent / "schema.sql").read_text())
+
+    def tearDown(self) -> None:
+        self.conn.close()
+
+    def test_duplicate_capture_recomputes_daily_average_without_double_count(self) -> None:
+        slot = "2026-11-27T00:02:00Z"
+        payload = {
+            "slot_at": slot, "captured_at": slot, "server_count": 1,
+            "gpu_count": 1, "rented_gpu_count": 1,
+            "all_occ": 1, "budget_occ": 1, "above_occ": None,
+            "active_price": 0.18, "summary_json": "{}", "price_bands_json": "{}",
+        }
+        for occupancy in (1, 0):
+            payload["budget_occ"] = occupancy
+            self.conn.execute(SNAPSHOT_SQL, d1_payload(SNAPSHOT_SQL, payload)["params"])
+            self.conn.execute(DAILY_SQL, (slot[:10],))
+        row = self.conn.execute("SELECT samples,budget_occ FROM cloud_daily").fetchone()
+        self.assertEqual(row, (1, 0))
+
+    def test_recent_detail_is_one_row_per_slot(self) -> None:
+        slot = "2026-11-27T00:02:00Z"
+        payload = {
+            "slot_at": slot, "captured_at": slot, "server_count": 1,
+            "gpu_count": 1, "rented_gpu_count": 0,
+            "all_occ": 0, "budget_occ": 0, "above_occ": None,
+            "active_price": None, "summary_json": "{}", "price_bands_json": "{}",
+        }
+        self.conn.execute(SNAPSHOT_SQL, d1_payload(SNAPSHOT_SQL, payload)["params"])
+        for price in (0.18, 0.17):
+            rows = json.dumps([{"posted_usd_per_gpu_hour": price}])
+            self.conn.execute(RECENT_SQL, d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": rows})["params"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_recent_servers").fetchone()[0], 1)
+        self.assertEqual(json.loads(self.conn.execute("SELECT rows_json FROM cloud_recent_servers").fetchone()[0])[0]["posted_usd_per_gpu_hour"], 0.17)
+
+    def test_price_band_counts_rented_gpus(self) -> None:
+        rows = [
+            {"posted_usd_per_gpu_hour": 0.18, "gpu_count": 1, "free_gpus": 0},
+            {"posted_usd_per_gpu_hour": 0.181, "gpu_count": 2, "free_gpus": 1},
+            {"posted_usd_per_gpu_hour": None, "gpu_count": 1, "free_gpus": 1},
+        ]
+        bands = price_bands(rows)
+        self.assertEqual(bands["18"], {"servers": 2, "gpus": 3, "rented_gpus": 2})
+        self.assertEqual(bands["unknown"]["rented_gpus"], 0)
+
+    def test_full_capture_preserves_scheduled_and_actual_times(self) -> None:
+        market = {"all_servers": [{
+            "id": 42, "gpu_array": ["RTX 5070 Ti"], "rented": True,
+            "price": {"usd": {"on_demand_usd": 4.32}},
+            "specs": {"ram": 32, "net": {"cc": "ID", "up": 100, "down": 100}},
+        }]}
+        active = {"updated_at": 1795737600, "gpus": {
+            "NVIDIA GeForce RTX 5070 Ti": {"on_demand": {"mean": 0.18, "median": 0.18, "orders": 1, "gpus": 1}},
+        }}
+        salad = {"updatedAt": "2026-11-27T00:00:00Z", "window": {
+            "from": "2026-11-20T00:00:00Z", "to": "2026-11-27T00:00:00Z",
+        }, "classes": [{"id": "rtx-5070-ti", "mean": 0.15, "p25": 0.1, "p75": 0.2, "p99": 0.3, "work": 1}]}
+        responses = {collect.monitor.MARKET_URL: market, collect.monitor.ACTIVE_URL: active, collect.monitor.SALAD_URL: salad}
+
+        def local_batch(statements):
+            with self.conn:
+                for statement in statements:
+                    self.conn.execute(statement["sql"], statement["params"])
+
+        original_path = collect.monitor.DB_PATH
+        self.addCleanup(setattr, collect.monitor, "DB_PATH", original_path)
+        with patch.dict(os.environ, {"CAPTURE_SLOT": "2026-11-27T00:02:00Z"}), \
+             patch.object(collect.monitor, "fetch_json", side_effect=lambda url: responses[url]), \
+             patch.object(collect, "d1_batch", side_effect=local_batch):
+            collect.collect()
+        snap = self.conn.execute("SELECT slot_at, captured_at, budget_occ, active_price FROM cloud_snapshots").fetchone()
+        self.assertEqual(snap[0], "2026-11-27T00:02:00Z")
+        self.assertTrue(snap[1].endswith("Z"))
+        self.assertEqual((snap[2], snap[3]), (1, 0.18))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_recent_servers").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT samples FROM cloud_daily").fetchone()[0], 1)
+
+    def test_existing_local_snapshot_can_be_imported_twice(self) -> None:
+        original_path = collect.monitor.DB_PATH
+        self.addCleanup(setattr, collect.monitor, "DB_PATH", original_path)
+        with tempfile.TemporaryDirectory() as directory:
+            collect.monitor.DB_PATH = Path(directory) / "local.sqlite3"
+            conn = collect.monitor.connect()
+            try:
+                conn.execute("INSERT INTO clore_snapshots(captured_at,server_count,gpu_count,rented_gpu_count,raw_servers_gzip) VALUES(?,?,?,?,?)", ("2026-11-27T00:03:00Z", 1, 1, 1, b""))
+                conn.execute("INSERT INTO clore_servers(snapshot_id,server_id,gpu_count,free_gpus,posted_usd_per_gpu_hour) VALUES(?,?,?,?,?)", (1, 42, 1, 0, 0.18))
+                conn.commit()
+            finally:
+                conn.close()
+
+            def local_batch(statements):
+                with self.conn:
+                    for statement in statements:
+                        self.conn.execute(statement["sql"], statement["params"])
+
+            with patch.object(import_local, "d1_batch", side_effect=local_batch):
+                import_local.import_local()
+                import_local.import_local()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_snapshots").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT samples FROM cloud_daily").fetchone()[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

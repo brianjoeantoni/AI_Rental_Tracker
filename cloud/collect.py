@@ -1,0 +1,207 @@
+"""GitHub Actions collector: reuse the local parser, persist compact history to D1."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import time
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "backend"))
+import monitor  # noqa: E402
+
+
+def required_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"{name} is required")
+    return value
+
+
+def capture_slot() -> str:
+    value = os.environ.get("CAPTURE_SLOT", "").strip()
+    if not value:
+        now = datetime.now(timezone.utc)
+        slot = now - timedelta(minutes=(now.minute - 2) % 15, seconds=now.second, microseconds=now.microsecond)
+        return slot.isoformat(timespec="seconds").replace("+00:00", "Z")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("timezone is missing")
+        return parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    except ValueError as exc:
+        raise RuntimeError("CAPTURE_SLOT must be an ISO 8601 timestamp with timezone") from exc
+
+
+def d1_payload(sql: str, value: dict | str) -> dict:
+    # The REST API documents string parameters. Passing a single JSON string
+    # lets SQLite json_extract preserve numeric and NULL types safely.
+    return {"sql": sql, "params": [json.dumps(value, separators=(",", ":")) if isinstance(value, dict) else value]}
+
+
+def d1_batch(statements: list[dict]) -> None:
+    account = required_env("CLOUDFLARE_ACCOUNT_ID")
+    database = required_env("CLOUDFLARE_D1_DATABASE_ID")
+    token = required_env("CLOUDFLARE_D1_TOKEN")
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}/query"
+    body = json.dumps({"batch": statements}, separators=(",", ":")).encode()
+    last_error: Exception | None = None
+    for attempt in range(4):
+        request = Request(url, data=body, headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "rental-signal-collector/1.0",
+        })
+        try:
+            with urlopen(request, timeout=30) as response:
+                result = json.load(response)
+            if not result.get("success") or any(not item.get("success") for item in result.get("result", [])):
+                raise RuntimeError(f"D1 rejected batch: {result.get('errors') or result.get('result')}")
+            return
+        except HTTPError as exc:
+            detail = exc.read(1500).decode("utf-8", errors="replace")
+            last_error = RuntimeError(f"D1 HTTP {exc.code}: {detail}")
+            if exc.code not in (429, 500, 502, 503, 504):
+                break
+        except (URLError, TimeoutError) as exc:
+            last_error = exc
+        if attempt < 3:
+            time.sleep(2 ** attempt)
+    raise RuntimeError("D1 write failed") from last_error
+
+
+SNAPSHOT_SQL = """
+WITH payload(j) AS (SELECT ?)
+INSERT INTO cloud_snapshots
+(slot_at, captured_at, server_count, gpu_count, rented_gpu_count,
+ all_occ, budget_occ, above_occ, active_price, summary_json, price_bands_json)
+SELECT json_extract(j,'$.slot_at'), json_extract(j,'$.captured_at'),
+ json_extract(j,'$.server_count'), json_extract(j,'$.gpu_count'),
+ json_extract(j,'$.rented_gpu_count'), json_extract(j,'$.all_occ'),
+ json_extract(j,'$.budget_occ'), json_extract(j,'$.above_occ'),
+ json_extract(j,'$.active_price'), json_extract(j,'$.summary_json'),
+ json_extract(j,'$.price_bands_json') FROM payload WHERE 1
+ON CONFLICT(slot_at) DO UPDATE SET
+ captured_at=excluded.captured_at, server_count=excluded.server_count,
+ gpu_count=excluded.gpu_count, rented_gpu_count=excluded.rented_gpu_count,
+ all_occ=excluded.all_occ, budget_occ=excluded.budget_occ,
+ above_occ=excluded.above_occ, active_price=excluded.active_price,
+ summary_json=excluded.summary_json, price_bands_json=excluded.price_bands_json
+"""
+
+RECENT_SQL = """
+WITH payload(j) AS (SELECT ?)
+INSERT INTO cloud_recent_servers(slot_at,rows_json)
+SELECT json_extract(j,'$.slot_at'), json_extract(j,'$.rows_json') FROM payload WHERE 1
+ON CONFLICT(slot_at) DO UPDATE SET rows_json=excluded.rows_json
+"""
+
+DAILY_SQL = """
+INSERT INTO cloud_daily(date,samples,all_occ,budget_occ,above_occ,active_price)
+SELECT substr(slot_at,1,10), COUNT(*), AVG(all_occ), AVG(budget_occ),
+       AVG(above_occ), AVG(active_price)
+FROM cloud_snapshots WHERE substr(slot_at,1,10)=? GROUP BY substr(slot_at,1,10)
+ON CONFLICT(date) DO UPDATE SET
+ samples=excluded.samples, all_occ=excluded.all_occ,
+ budget_occ=excluded.budget_occ, above_occ=excluded.above_occ,
+ active_price=excluded.active_price
+"""
+
+RUN_SQL = """
+WITH payload(j) AS (SELECT ?)
+INSERT INTO cloud_runs(slot_at,started_at,finished_at,success,errors)
+SELECT json_extract(j,'$.slot_at'), json_extract(j,'$.started_at'),
+ json_extract(j,'$.finished_at'), json_extract(j,'$.success'),
+ json_extract(j,'$.errors') FROM payload WHERE 1
+ON CONFLICT(slot_at) DO UPDATE SET
+ started_at=excluded.started_at, finished_at=excluded.finished_at,
+ success=excluded.success, errors=excluded.errors
+"""
+
+SALAD_SQL = """
+WITH payload(j) AS (SELECT ?)
+INSERT INTO cloud_salad(updated_at,captured_at,data_json)
+SELECT json_extract(j,'$.updated_at'), json_extract(j,'$.captured_at'),
+ json_extract(j,'$.data_json') FROM payload WHERE 1
+ON CONFLICT(updated_at) DO NOTHING
+"""
+
+
+def price_bands(rows: list[dict]) -> dict:
+    """Cent-wide price bands preserve the historical price/occupancy curve."""
+    bands: dict[str, dict[str, int]] = {}
+    for row in rows:
+        price = row["posted_usd_per_gpu_hour"]
+        if price is None:
+            label = "unknown"
+        elif price >= 1:
+            label = "100+"
+        else:
+            label = f"{int(price * 100 + 1e-8):02d}"
+        band = bands.setdefault(label, {"servers": 0, "gpus": 0, "rented_gpus": 0})
+        band["servers"] += 1
+        band["gpus"] += row["gpu_count"]
+        band["rented_gpus"] += row["gpu_count"] - row["free_gpus"]
+    return bands
+
+
+def collect() -> None:
+    slot = capture_slot()
+    started_at = monitor.utc_now()
+    with tempfile.TemporaryDirectory(prefix="rental-signal-") as directory:
+        monitor.DB_PATH = Path(directory) / "capture.sqlite3"
+        outcome = monitor.collect_once()
+        statements: list[dict] = []
+        with closing(monitor.connect()) as conn:
+            summary = monitor.latest_summary(conn)
+            latest = summary["latest"]
+            if latest:
+                rows = [dict(row) for row in conn.execute("SELECT * FROM clore_servers WHERE snapshot_id=? ORDER BY posted_usd_per_gpu_hour", (latest["id"],))]
+                payload = {
+                    "slot_at": slot,
+                    "captured_at": latest["captured_at"],
+                    "server_count": latest["all"]["servers"],
+                    "gpu_count": latest["all"]["gpus"],
+                    "rented_gpu_count": latest["all"]["rented_gpus"],
+                    "all_occ": latest["all"]["snapshot_occupancy"],
+                    "budget_occ": latest["single_budget"]["snapshot_occupancy"],
+                    "above_occ": latest["single_above_budget"]["snapshot_occupancy"],
+                    "active_price": (latest["active_prices"] or {}).get("on_demand_mean"),
+                    "summary_json": json.dumps(latest, separators=(",", ":")),
+                    "price_bands_json": json.dumps(price_bands(rows), separators=(",", ":")),
+                }
+                statements.append(d1_payload(SNAPSHOT_SQL, payload))
+                statements.append(d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": json.dumps(rows, separators=(",", ":"))}))
+                cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds").replace("+00:00", "Z")
+                statements.append({"sql": "DELETE FROM cloud_recent_servers WHERE slot_at < ?", "params": [cutoff]})
+                statements.append({"sql": DAILY_SQL, "params": [slot[:10]]})
+                snapshot_cutoff = (datetime.now(timezone.utc) - timedelta(days=730)).isoformat(timespec="seconds").replace("+00:00", "Z")
+                statements.append({"sql": "DELETE FROM cloud_snapshots WHERE slot_at < ?", "params": [snapshot_cutoff]})
+            salad = summary["salad"]
+            if salad:
+                statements.append(d1_payload(SALAD_SQL, {
+                    "updated_at": salad["updated_at"], "captured_at": started_at,
+                    "data_json": json.dumps(salad, separators=(",", ":")),
+                }))
+        statements.append(d1_payload(RUN_SQL, {
+            "slot_at": slot, "started_at": started_at,
+            "finished_at": monitor.utc_now(), "success": int(bool(outcome["snapshot_id"])),
+            "errors": "\n".join(outcome["errors"]),
+        }))
+        d1_batch(statements)
+        print(json.dumps({"slot_at": slot, "captured_at": outcome["captured_at"],
+                          "success": bool(outcome["snapshot_id"]), "errors": outcome["errors"]}))
+        if not outcome["snapshot_id"]:
+            raise RuntimeError("Clore marketplace snapshot was not captured")
+
+
+if __name__ == "__main__":
+    collect()
