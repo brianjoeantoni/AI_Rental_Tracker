@@ -2,16 +2,16 @@
 
 Local research dashboard for **RTX 5070 Ti** rental supply, prices, and sampled occupancy on Clore, with Salad's published earnings feed for comparison. The interface uses React, TypeScript, Tailwind CSS, and shadcn/ui. The collector and API use Python's standard library and SQLite.
 
-## Free cloud recorder (prepared, not yet deployed)
+## Free cloud recorder
 
 The free cloud path reuses the pattern in `BTC-Futures`: a small Cloudflare Cron Worker dispatches `.github/workflows/collect.yml` every 15 minutes. The GitHub runner runs the existing Python parser and writes compact results to Cloudflare D1 via its REST API. Cloudflare Pages serves the React app and its read API. Vercel and paid Cloudflare Workers are not required.
 
-The cloud files are prepared but **nothing is live until the accounts, database, tokens, and repository are configured**. The local scheduled task continues in the meantime.
+The dashboard and D1 database are live at <https://rental-signal.pages.dev/>. The cloud collector and Cron dispatch still need their scoped API tokens. The local scheduled task continues in the meantime.
 
-1. Publish this source as a **public** GitHub repository. Do not commit `data/`, `.wrangler/`, or any secrets. Public repositories have free standard GitHub-hosted Actions runners; private repositories have limited included usage.
-2. Sign in to Cloudflare with `npx wrangler login`. Create a D1 database: `npx wrangler d1 create rental-signal`. Record its database ID and your Cloudflare account ID. Apply the schema: `npx wrangler d1 execute rental-signal --remote --file cloud/schema.sql`.
+1. Source is published at <https://github.com/brianjoeantoni/AI_Rental_Tracker>. Do not commit `data/`, `.wrangler/`, or any secrets. Public repositories have free standard GitHub-hosted Actions runners; private repositories have limited included usage.
+2. The Cloudflare D1 database `rental-signal` has been created and `cloud/schema.sql` applied. For a new environment, sign in with `npx wrangler login`, create the database with `npx wrangler d1 create rental-signal`, copy its ID into `wrangler.jsonc`, and apply the schema with `npx wrangler d1 execute rental-signal --remote --file cloud/schema.sql`.
 3. Create a fine-grained Cloudflare API token with D1 Read and D1 Write permissions for this database. Add `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, and `CLOUDFLARE_D1_TOKEN` as GitHub Actions repository secrets. Never put their values in the repository or in `VITE_` variables.
-4. Create a Cloudflare Pages project connected to the GitHub repo. Use `npm run build`, output directory `dist`, and the repository root as the project root. Bind the D1 database to **Production** Pages Functions as `DB`. The checked-in `.env.production` sets `VITE_CLOUD_MODE=true`; it contains no secret. Set an `ADMIN_TOKEN` secret in Pages for adding PRL observations through the dashboard.
+4. The Pages project is deployed by Wrangler direct upload, so pushing source to GitHub does not redeploy the dashboard. After changes, run `npm run build` and `npx wrangler pages deploy dist --project-name rental-signal --branch main`. The checked-in `wrangler.jsonc` binds D1 as `DB`; `.env.production` sets `VITE_CLOUD_MODE=true`. Set an `ADMIN_TOKEN` Pages secret for adding PRL observations through the dashboard.
 5. Edit `cloud/scheduler/wrangler.jsonc` with the GitHub owner, repository, and default branch. Create a fine-grained GitHub token restricted to that repository with **Actions: Read and write**. Store it as a Cloudflare Worker secret: `npx wrangler secret put GITHUB_DISPATCH_TOKEN --config cloud/scheduler/wrangler.jsonc`. Deploy the scheduler: `npx wrangler deploy --config cloud/scheduler/wrangler.jsonc`.
 6. Manually run **Actions → Capture GPU marketplace → Run workflow** once. Verify that it succeeds, the Pages dashboard has a fresh capture, and a second manual run updates the data. Check that the cloud runner can reach Clore and Salad. Then verify the Cron Worker dispatches on its own before turning off the Windows task.
 
@@ -23,18 +23,14 @@ The scheduled slots are `:02`, `:17`, `:32`, and `:47` UTC each hour. GitHub Act
 
 ## Run it in VS Code
 
-Open two terminals in this project folder:
-
-```powershell
-npm run api
-```
+In this project folder, run:
 
 ```powershell
 npm install
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173/>. The Vite dev server proxies `/api` to Python at `127.0.0.1:8765`.
+Open the local URL printed by Vite (normally <http://localhost:5173/>). `npm run dev` starts both the Python API and Vite, and stops both when you press Ctrl+C. Vite proxies `/api` to Python at `127.0.0.1:8765`. If you run `npm run dev:web` by itself, you must start `npm run api` in another terminal.
 
 The **AI Rental Tracker Collector** Windows scheduled task was installed on this PC on November 27, 2026. It runs `python backend/monitor.py collect` every 15 minutes, even when the dashboard is closed. Keep the PC awake and connected; missed time cannot be reconstructed from the current marketplace feed. If you move the project folder or Python installation, run the installer again.
 
