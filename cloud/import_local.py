@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from collect import DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_batch, d1_payload, price_bands
+from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_batch, d1_payload, price_bands
 import monitor
 
 
@@ -16,6 +16,8 @@ def import_local() -> None:
         raise RuntimeError(f"Local database not found: {monitor.DB_PATH}")
     cutoff = datetime.now(timezone.utc) - timedelta(days=7)
     imported = 0
+    with closing(monitor.connect()):
+        pass  # Apply local migrations and backfill source-reported PCIe fields.
     with closing(sqlite3.connect(monitor.DB_PATH)) as conn:
         conn.row_factory = sqlite3.Row
         for snap in conn.execute("SELECT * FROM clore_snapshots ORDER BY captured_at").fetchall():
@@ -37,6 +39,7 @@ def import_local() -> None:
                 "single_budget": monitor.cohort(single_budget),
                 "single_above_budget": monitor.cohort(single_above),
                 "active_prices": dict(active) if active else None,
+                "model_stats": json.loads(snap["model_stats_json"]),
             }
             payload = {
                 "slot_at": slot, "captured_at": slot,
@@ -46,13 +49,16 @@ def import_local() -> None:
                 "budget_occ": latest["single_budget"]["snapshot_occupancy"],
                 "above_occ": latest["single_above_budget"]["snapshot_occupancy"],
                 "active_price": (latest["active_prices"] or {}).get("on_demand_mean"),
-                "summary_json": json.dumps(latest, separators=(",", ":")),
+                "summary_json": json.dumps({k: v for k, v in latest.items() if k != "model_stats"}, separators=(",", ":")),
                 "price_bands_json": json.dumps(price_bands(rows), separators=(",", ":")),
+                "model_stats_json": snap["model_stats_json"],
             }
             statements = [d1_payload(SNAPSHOT_SQL, payload)]
             if datetime.fromisoformat(slot.replace("Z", "+00:00")) >= cutoff:
                 statements.append(d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": json.dumps(rows, separators=(",", ":"))}))
             statements.append({"sql": DAILY_SQL, "params": [slot[:10]]})
+            statements.append({"sql": "DELETE FROM cloud_model_daily WHERE date=?", "params": [slot[:10]]})
+            statements.append({"sql": DAILY_MODEL_SQL, "params": [slot[:10]]})
             d1_batch(statements)
             imported += 1
         for salad in conn.execute("SELECT updated_at, captured_at, window_from, window_to, mean, p25, p75, p99, work FROM salad_rates").fetchall():

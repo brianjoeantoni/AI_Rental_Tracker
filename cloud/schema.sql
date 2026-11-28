@@ -1,5 +1,5 @@
--- Two years of 15-minute observations and seven days of server-level rows
--- stay within D1 Free's 500 MB per-database limit. Daily points persist longer.
+-- One year of 15-minute observations and seven days of server-level rows
+-- leave room within D1 Free's 500 MB per-database limit. Daily points persist longer.
 CREATE TABLE IF NOT EXISTS cloud_snapshots (
   slot_at TEXT PRIMARY KEY,
   captured_at TEXT NOT NULL,
@@ -11,7 +11,8 @@ CREATE TABLE IF NOT EXISTS cloud_snapshots (
   above_occ REAL,
   active_price REAL,
   summary_json TEXT NOT NULL,
-  price_bands_json TEXT NOT NULL
+  price_bands_json TEXT NOT NULL,
+  model_stats_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS cloud_recent_servers (
   slot_at TEXT PRIMARY KEY REFERENCES cloud_snapshots(slot_at),
@@ -24,6 +25,17 @@ CREATE TABLE IF NOT EXISTS cloud_daily (
   budget_occ REAL,
   above_occ REAL,
   active_price REAL
+);
+CREATE TABLE IF NOT EXISTS cloud_model_daily (
+  date TEXT NOT NULL,
+  model TEXT NOT NULL,
+  samples INTEGER NOT NULL,
+  single_servers REAL,
+  occupancy REAL,
+  ask_median REAL,
+  active_mean REAL,
+  active_orders REAL,
+  PRIMARY KEY(date, model)
 );
 CREATE TABLE IF NOT EXISTS cloud_runs (
   slot_at TEXT PRIMARY KEY,

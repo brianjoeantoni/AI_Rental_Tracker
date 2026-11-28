@@ -28,6 +28,16 @@ export type Summary = {
     single_budget: Cohort;
     single_above_budget: Cohort;
     active_prices: ActivePrices | null;
+    model_stats?: Record<string, {
+      servers: number;
+      gpus: number;
+      rented_gpus: number;
+      single_servers: number;
+      single_rented: number;
+      single_ask_median: number | null;
+      active_mean: number | null;
+      active_orders: number | null;
+    }>;
   } | null;
   salad: {
     updated_at: string;
@@ -58,6 +68,17 @@ export type HistoryPoint = {
   active_price: number | null;
 };
 
+export type ModelHistoryPoint = {
+  date: string;
+  model: string;
+  samples: number;
+  single_servers: number | null;
+  occupancy: number | null;
+  ask_median: number | null;
+  active_mean: number | null;
+  active_orders: number | null;
+};
+
 export type Server = {
   snapshot_id: number;
   server_id: number;
@@ -75,6 +96,8 @@ export type Server = {
   cpu: string | null;
   disk: string | null;
   cuda_version: string | null;
+  pcie_rev: number | null;
+  pcie_width: number | null;
 };
 
 export type PrlObservation = {
@@ -110,6 +133,10 @@ export const api = {
   history: (days: number) =>
     request<{ days: number; points: HistoryPoint[] }>(
       `/api/history?days=${days}`,
+    ),
+  modelHistory: (days: number, model: string) =>
+    request<{ days: number; model: string; points: ModelHistoryPoint[] }>(
+      `/api/model-history?days=${days}&model=${encodeURIComponent(model)}`,
     ),
   servers: () =>
     request<{ captured_at: string | null; servers: Server[] }>("/api/servers"),

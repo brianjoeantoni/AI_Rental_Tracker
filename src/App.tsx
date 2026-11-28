@@ -23,6 +23,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip as ChartTooltip,
   XAxis,
@@ -32,6 +33,7 @@ import {
   api,
   type Cohort,
   type HistoryPoint,
+  type ModelHistoryPoint,
   type PrlObservation,
   type Server,
   type Summary,
@@ -77,7 +79,7 @@ const localTime = (value: string | null | undefined) =>
       }).format(new Date(value)) + " ICT"
     : "—";
 
-type View = "overview" | "listings" | "method";
+type View = "overview" | "listings" | "fork" | "method";
 type ListingFilter = "single-budget" | "single-all" | "all";
 
 function Brand() {
@@ -317,6 +319,45 @@ function PriceChart({ points }: { points: HistoryPoint[] }) {
   );
 }
 
+function ForkPriceChart({ points, forkDate }: { points: ModelHistoryPoint[]; forkDate: string }) {
+  if (points.length < 2)
+    return <EmptyChart message="Collect at least two days of model-level prices to see a trend." />;
+  return (
+    <div className="h-[260px] w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={points} margin={{ top: 10, right: 10, left: -18, bottom: 0 }}>
+          <CartesianGrid stroke="#243247" strokeDasharray="4 5" vertical={false} />
+          <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "#718096", fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={22} />
+          <YAxis domain={["auto", "auto"]} tickLine={false} axisLine={false} tick={{ fill: "#718096", fontSize: 11 }} tickFormatter={(n: number) => `$${n.toFixed(2)}`} />
+          <ChartTooltip contentStyle={{ background: "#111c2c", border: "1px solid #334155", borderRadius: 10, color: "#e2e8f0" }} formatter={(v, name) => [money(Number(v), 4), name === "active_mean" ? "Active order mean" : "Single GPU posted median"]} />
+          <Line type="monotone" dataKey="active_mean" stroke="#fbbf24" strokeWidth={2.5} dot={false} connectNulls />
+          <Line type="monotone" dataKey="ask_median" stroke="#60a5fa" strokeWidth={2} dot={false} connectNulls />
+          {forkDate && points.some((point) => point.date === forkDate) && <ReferenceLine x={forkDate} stroke="#fb7185" strokeDasharray="4 4" />}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function ForkOccupancyChart({ points, forkDate }: { points: ModelHistoryPoint[]; forkDate: string }) {
+  if (points.length < 2)
+    return <EmptyChart message="Collect at least two days of single GPU listings to see a trend." />;
+  return (
+    <div className="h-[260px] w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={points.map((p) => ({ ...p, occupancyPct: p.occupancy == null ? null : p.occupancy * 100 }))} margin={{ top: 10, right: 10, left: -18, bottom: 0 }}>
+          <CartesianGrid stroke="#243247" strokeDasharray="4 5" vertical={false} />
+          <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "#718096", fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={22} />
+          <YAxis domain={[0, 100]} tickLine={false} axisLine={false} tick={{ fill: "#718096", fontSize: 11 }} tickFormatter={(n: number) => `${n}%`} />
+          <ChartTooltip contentStyle={{ background: "#111c2c", border: "1px solid #334155", borderRadius: 10, color: "#e2e8f0" }} formatter={(v) => [`${Number(v).toFixed(1)}%`, "Single GPU snapshot occupancy"]} />
+          <Line type="monotone" dataKey="occupancyPct" stroke="#2dd4bf" strokeWidth={2.5} dot={false} connectNulls />
+          {forkDate && points.some((point) => point.date === forkDate) && <ReferenceLine x={forkDate} stroke="#fb7185" strokeDasharray="4 4" />}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 function SourceLink({
   href,
   children,
@@ -340,6 +381,10 @@ function SourceLink({
 function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [history, setHistory] = useState<HistoryPoint[]>([]);
+  const [modelHistory, setModelHistory] = useState<ModelHistoryPoint[]>([]);
+  const [selectedModel, setSelectedModel] = useState("RTX 4090");
+  const [forkDate, setForkDate] = useState(() => window.localStorage.getItem("rental-signal:fork-date") ?? "");
+  const [forkSource, setForkSource] = useState(() => window.localStorage.getItem("rental-signal:fork-source") ?? "");
   const [servers, setServers] = useState<Server[]>([]);
   const [prl, setPrl] = useState<PrlObservation[]>([]);
   const [period, setPeriod] = useState(30);
@@ -358,14 +403,16 @@ function App() {
 
   const load = useCallback(async () => {
     try {
-      const [s, h, m, p] = await Promise.all([
+      const [s, h, mh, m, p] = await Promise.all([
         api.summary(),
         api.history(period),
+        api.modelHistory(period, selectedModel),
         api.servers(),
         api.prl(),
       ]);
       setSummary(s);
       setHistory(h.points);
+      setModelHistory(mh.points);
       setServers(m.servers);
       setPrl(p.observations);
       setCheckedAt(Date.now());
@@ -377,7 +424,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [period]);
+  }, [period, selectedModel]);
 
   useEffect(() => {
     const initial = window.setTimeout(() => void load(), 0);
@@ -387,6 +434,11 @@ function App() {
       window.clearInterval(timer);
     };
   }, [load]);
+
+  useEffect(() => {
+    window.localStorage.setItem("rental-signal:fork-date", forkDate);
+    window.localStorage.setItem("rental-signal:fork-source", forkSource);
+  }, [forkDate, forkSource]);
 
   const collectNow = async () => {
     setCollecting(true);
@@ -434,7 +486,48 @@ function App() {
     return rows;
   }, [listingFilter, servers]);
 
+  const pcieGroups = useMemo(() => {
+    const groups = new Map<number, { count: number; rented: number; asks: number[] }>();
+    for (const server of servers) {
+      if (server.gpu_count !== 1 || server.pcie_width == null) continue;
+      const group = groups.get(server.pcie_width) ?? { count: 0, rented: 0, asks: [] };
+      group.count += 1;
+      group.rented += Number(server.free_gpus === 0);
+      if (server.posted_usd_per_gpu_hour != null) group.asks.push(server.posted_usd_per_gpu_hour);
+      groups.set(server.pcie_width, group);
+    }
+    return [...groups].sort(([a], [b]) => b - a).map(([width, group]) => {
+      const asks = group.asks.sort((a, b) => a - b);
+      const middle = Math.floor(asks.length / 2);
+      return {
+        width, count: group.count, rented: group.rented,
+        medianAsk: asks.length ? (asks[middle] + asks[Math.floor((asks.length - 1) / 2)]) / 2 : null,
+      };
+    });
+  }, [servers]);
+
   const latest = summary?.latest;
+  const modelOptions = Object.keys(latest?.model_stats ?? {}).filter((model) =>
+    /^RTX (20|30|40|50)/.test(model) && !model.includes("Laptop"),
+  );
+  const forkComparison = useMemo(() => {
+    if (!forkDate) return null;
+    const event = Date.parse(`${forkDate}T00:00:00Z`);
+    if (!Number.isFinite(event)) return null;
+    const before = modelHistory.filter((p) => {
+      const day = Date.parse(`${p.date}T00:00:00Z`);
+      return day >= event - 14 * 86400_000 && day < event;
+    });
+    const after = modelHistory.filter((p) => {
+      const day = Date.parse(`${p.date}T00:00:00Z`);
+      return day >= event && day < event + 14 * 86400_000;
+    });
+    const mean = (rows: ModelHistoryPoint[], key: "active_mean" | "ask_median" | "occupancy") => {
+      const values = rows.map((p) => p[key]).filter((value): value is number => value != null);
+      return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+    };
+    return { before: { days: before.length, active: mean(before, "active_mean"), ask: mean(before, "ask_median"), occupancy: mean(before, "occupancy") }, after: { days: after.length, active: mean(after, "active_mean"), ask: mean(after, "ask_median"), occupancy: mean(after, "occupancy") } };
+  }, [forkDate, modelHistory]);
   const captureAgeMs = latest ? checkedAt - new Date(latest.captured_at).getTime() : Infinity;
   const healthy = summary?.last_run?.success === 1 && captureAgeMs < 30 * 60_000 && !error;
 
@@ -451,6 +544,7 @@ function App() {
               [
                 ["overview", Activity, "Overview"],
                 ["listings", HardDrive, "Marketplace"],
+                ["fork", TrendingUp, "Fork study"],
                 ["method", Info, "Methodology"],
               ] as const
             ).map(([key, Icon, label]) => (
@@ -488,7 +582,7 @@ function App() {
             </div>
             <p className="mt-2 text-xs leading-5 text-slate-500">
               {CLOUD_MODE
-                ? "GitHub Actions captures the market every 15 minutes. Cloudflare D1 keeps two years of snapshots, longer daily trends, and seven days of server details."
+                ? "The cloud collector targets 15-minute slots. Cloudflare D1 keeps one year of snapshots, longer daily trends, and seven days of server details."
                 : "Snapshots are stored in SQLite on this computer. Keep the collector running or install the scheduled task."}
             </p>
           </div>
@@ -638,6 +732,7 @@ function App() {
                 <TabsList className="bg-[#111c2b] p-1">
                   <TabsTrigger value="overview">Overview</TabsTrigger>
                   <TabsTrigger value="listings">Marketplace</TabsTrigger>
+                  <TabsTrigger value="fork">Fork study</TabsTrigger>
                   <TabsTrigger value="method">Methodology</TabsTrigger>
                 </TabsList>
                 <div className="flex items-center gap-2 text-xs text-slate-500">
@@ -907,6 +1002,9 @@ function App() {
                             <TableHead className="text-slate-400">
                               RAM
                             </TableHead>
+                            <TableHead className="whitespace-nowrap text-slate-400">
+                              PCIe link
+                            </TableHead>
                             <TableHead className="text-slate-400">
                               Reliability
                             </TableHead>
@@ -950,6 +1048,11 @@ function App() {
                               <TableCell className="text-slate-400">
                                 {server.ram_gb ?? "—"} GB
                               </TableCell>
+                              <TableCell className="whitespace-nowrap text-slate-400">
+                                {server.pcie_rev != null && server.pcie_width != null
+                                  ? `Gen ${server.pcie_rev} x${server.pcie_width}`
+                                  : "—"}
+                              </TableCell>
                               <TableCell className="text-slate-400">
                                 {server.reliability == null
                                   ? "—"
@@ -980,12 +1083,78 @@ function App() {
                     )}
                   </CardContent>
                 </Card>
+                <Card className="border-[#253248] bg-[#111a29] shadow-none">
+                  <CardHeader>
+                    <CardTitle className="text-base text-white">PCIe lane breakdown</CardTitle>
+                    <CardDescription className="text-xs text-slate-500">Current single GPU 5070 Ti listings · grouped by source-reported lane width</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    {pcieGroups.map((group) => (
+                      <div key={group.width} className="grid gap-2 text-xs sm:grid-cols-[3rem_1fr_auto] sm:items-center">
+                        <span className="font-semibold text-slate-200">x{group.width}</span>
+                        <div className="h-2.5 overflow-hidden rounded-full bg-[#253145]">
+                          <div className="h-full bg-cyan-400" style={{ width: `${group.count ? group.rented / group.count * 100 : 0}%` }} />
+                        </div>
+                        <span className="text-slate-400 tabular-nums">{group.rented}/{group.count} rented · median ask {money(group.medianAsk, 4)}</span>
+                      </div>
+                    ))}
+                    {pcieGroups.length === 0 && <p className="text-xs text-slate-500">No PCIe link values in this snapshot.</p>}
+                    <p className="text-xs leading-5 text-slate-500">Clore reports link generation and width at capture. Idle GPUs may downshift, and a multi GPU server exposes only one server-level value. This is not a verified measurement of slot wiring or bandwidth under load.</p>
+                  </CardContent>
+                </Card>
                 <p className="text-xs leading-5 text-slate-500">
                   Prices are USD conversions reported by Clore, preferring the
                   USD on-demand quote when available. Multi GPU server status
                   counts free GPUs; one server can be partially rented. A posted
                   price may differ from the rate of an active spot order.
                 </p>
+              </TabsContent>
+
+              <TabsContent value="fork" className="space-y-5 pt-5">
+                <div className="flex flex-wrap items-end justify-between gap-4">
+                  <div>
+                    <h2 className="text-lg font-semibold text-white">PRL fork market study</h2>
+                    <p className="max-w-3xl text-xs leading-5 text-slate-500">Track each desktop RTX model separately before and after a confirmed mainnet activation. These are Clore marketplace observations, not proof that an order is AI or PRL mining.</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="fork-model" className="text-xs text-slate-400">GPU model</Label>
+                    <select id="fork-model" value={selectedModel} onChange={(event) => setSelectedModel(event.target.value)} className="block min-w-52 rounded-md border border-[#34445b] bg-[#111c2b] px-3 py-2 text-sm text-white">
+                      {!modelOptions.includes(selectedModel) && <option value={selectedModel}>{selectedModel}</option>}
+                      {modelOptions.map((model) => <option key={model} value={model}>{model}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <Alert className="border-amber-400/20 bg-amber-400/5 text-slate-300">
+                  <Info className="size-4 text-amber-300" />
+                  <AlertTitle>Fork status is not a fixed date yet</AlertTitle>
+                  <AlertDescription className="text-xs leading-5 text-slate-400">FP8 consensus code was merged on 26 Nov 2026, but mainnet activation was not scheduled in that merge. The RTX 40 series Ada device proposal is still open. Record the actual activation date only after checking the chain and released node rules. <SourceLink href="https://github.com/pearl-research-labs/pearl/pull/528">Node merge</SourceLink> · <SourceLink href="https://github.com/pearl-research-labs/pips/pull/16">Ada proposal</SourceLink></AlertDescription>
+                </Alert>
+                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#253248] bg-[#111a29] p-4 text-xs text-slate-400">
+                  <span>Latest single GPU listings: <strong className="text-white">{latest?.model_stats?.[selectedModel]?.single_servers ?? "—"}</strong></span>
+                  <span>Rented now: <strong className="text-white">{latest?.model_stats?.[selectedModel]?.single_rented ?? "—"}</strong></span>
+                  <span>Active orders: <strong className="text-white">{latest?.model_stats?.[selectedModel]?.active_orders ?? "—"}</strong></span>
+                  <span>Daily points: <strong className="text-white">{modelHistory.length}</strong></span>
+                </div>
+                <div className="grid gap-5 xl:grid-cols-2">
+                  <Card className="border-[#253248] bg-[#111a29] shadow-none">
+                    <CardHeader><CardTitle className="text-base text-white">Price by model</CardTitle><CardDescription className="text-xs text-slate-500">Daily mean of model-wide active-order means and single GPU posted medians · USD/GPU-hour</CardDescription></CardHeader>
+                    <CardContent><ForkPriceChart points={modelHistory} forkDate={forkDate} /><p className="mt-2 text-xs text-slate-500"><span className="text-amber-300">●</span> Active orders <span className="ml-3 text-blue-300">●</span> Posted single GPU asks {forkDate && <span className="ml-3 text-rose-300">┊ Fork marker</span>}</p></CardContent>
+                  </Card>
+                  <Card className="border-[#253248] bg-[#111a29] shadow-none">
+                    <CardHeader><CardTitle className="text-base text-white">Single GPU occupancy</CardTitle><CardDescription className="text-xs text-slate-500">Daily mean of snapshot rented share for this exact model</CardDescription></CardHeader>
+                    <CardContent><ForkOccupancyChart points={modelHistory} forkDate={forkDate} /><p className="mt-2 text-xs text-slate-500">This is a market sample, not paid hours for any individual host.</p></CardContent>
+                  </Card>
+                </div>
+                <Card className="border-[#253248] bg-[#111a29] shadow-none">
+                  <CardHeader><CardTitle className="text-base text-white">Before and after a verified fork</CardTitle><CardDescription className="text-xs text-slate-500">Enter the actual mainnet activation date later. This research marker is saved in this browser only and does not assert the fork has happened.</CardDescription></CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="flex flex-wrap items-end gap-3"><div className="space-y-1.5"><Label htmlFor="fork-date" className="text-xs text-slate-400">Activation date (UTC)</Label><Input id="fork-date" type="date" value={forkDate} onChange={(event) => setForkDate(event.target.value)} className="w-48 border-[#34445b] bg-[#0e1725] text-white" /></div><div className="min-w-64 flex-1 space-y-1.5"><Label htmlFor="fork-source" className="text-xs text-slate-400">Activation evidence URL</Label><Input id="fork-source" type="url" value={forkSource} onChange={(event) => setForkSource(event.target.value)} placeholder="Node release or block explorer URL" className="border-[#34445b] bg-[#0e1725] text-white" /></div><p className="pb-2 text-xs text-slate-500">Compare 14 calendar days on each side.</p></div>
+                    {forkComparison && <div className="grid gap-3 sm:grid-cols-2">
+                      {(["before", "after"] as const).map((phase) => <div key={phase} className="rounded-lg border border-[#2d3b4f] bg-[#0d1623] p-4 text-xs text-slate-400"><h3 className="mb-3 font-semibold text-white">{phase === "before" ? "Before" : "After"} · {forkComparison[phase].days}/14 days sampled</h3><p>Active-order mean: <strong className="text-white">{money(forkComparison[phase].active, 4)}</strong></p><p className="mt-1">Posted ask median: <strong className="text-white">{money(forkComparison[phase].ask, 4)}</strong></p><p className="mt-1">Snapshot occupancy: <strong className="text-white">{percent(forkComparison[phase].occupancy)}</strong></p></div>)}
+                    </div>}
+                    <p className="text-xs leading-5 text-slate-500">Compare the same GPU model across phases and check listed supply, active-order counts, PRL profitability, and broader AI demand. A price change alone cannot establish that the fork caused it. Days with missed captures remain incomplete.</p>
+                  </CardContent>
+                </Card>
               </TabsContent>
 
               <TabsContent value="method" className="space-y-5 pt-5">
@@ -1012,7 +1181,7 @@ function App() {
                         marketplace feed and records free GPUs, posted price,
                         RAM, reliability, and country for desktop RTX 5070 Ti servers.
                         {CLOUD_MODE
-                          ? " Cloud history keeps two years of compact 15-minute observations, longer daily trends, and seven days of server-level rows."
+                          ? " Cloud history keeps one year of compact 15-minute observations, longer daily trends, and seven days of server-level rows."
                           : " The local database also keeps compressed original source rows."}
                       </p>
                       <p>

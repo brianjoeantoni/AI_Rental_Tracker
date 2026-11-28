@@ -18,7 +18,7 @@ export async function onRequest(context) {
     if (request.method === "GET" && route === "/api/summary") {
       const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
       const [snapshot, salad, run, count, scheduled] = await Promise.all([
-        db.prepare("SELECT summary_json FROM cloud_snapshots ORDER BY captured_at DESC LIMIT 1").first(),
+        db.prepare("SELECT summary_json, model_stats_json FROM cloud_snapshots ORDER BY captured_at DESC LIMIT 1").first(),
         db.prepare("SELECT data_json FROM cloud_salad ORDER BY updated_at DESC LIMIT 1").first(),
         db.prepare("SELECT started_at, finished_at, success, errors FROM cloud_runs ORDER BY finished_at DESC LIMIT 1").first(),
         db.prepare("SELECT COUNT(*) AS n FROM cloud_snapshots").first(),
@@ -28,7 +28,7 @@ export async function onRequest(context) {
         ? Math.round((Date.parse(scheduled.last_slot) - Date.parse(scheduled.first_slot)) / 900_000) + 1
         : 0;
       return json({
-        latest: snapshot ? JSON.parse(snapshot.summary_json) : null,
+        latest: snapshot ? { ...JSON.parse(snapshot.summary_json), model_stats: JSON.parse(snapshot.model_stats_json) } : null,
         salad: salad ? JSON.parse(salad.data_json) : null,
         last_run: run ?? null,
         snapshot_count: count?.n ?? 0,
@@ -47,13 +47,26 @@ export async function onRequest(context) {
       return json({ days, points: result.results });
     }
 
+    if (request.method === "GET" && route === "/api/model-history") {
+      const rawDays = Number(url.searchParams.get("days") || 30);
+      if (!Number.isInteger(rawDays)) return json({ error: "days must be an integer" }, 400);
+      const days = Math.max(1, Math.min(1825, rawDays));
+      const model = url.searchParams.get("model") || "RTX 5070 Ti";
+      if (model.includes("Laptop") || !/^RTX (20|30|40|50)\d{2}( [A-Za-z0-9]+)*$/.test(model)) return json({ error: "invalid model" }, 400);
+      const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+      const result = await db.prepare(
+        "SELECT date, model, samples, single_servers, occupancy, ask_median, active_mean, active_orders FROM cloud_model_daily WHERE date >= ? AND model = ? ORDER BY date",
+      ).bind(cutoff, model).all();
+      return json({ days, model, points: result.results });
+    }
+
     if (request.method === "GET" && (route === "/api/servers" || route === "/api/export.csv")) {
       const result = await db.prepare(
         "SELECT s.captured_at, d.rows_json FROM cloud_recent_servers d JOIN cloud_snapshots s ON s.slot_at=d.slot_at ORDER BY s.captured_at DESC LIMIT 1",
       ).first();
       const rows = result ? JSON.parse(result.rows_json) : [];
       if (route === "/api/servers") return json({ captured_at: result?.captured_at ?? null, servers: rows });
-      const columns = ["captured_at", "server_id", "gpu_count", "free_gpus", "posted_usd_per_gpu_hour", "price_source", "ram_gb", "reliability", "country", "net_up_mbps", "net_down_mbps", "cpu", "disk", "cuda_version"];
+      const columns = ["captured_at", "server_id", "gpu_count", "free_gpus", "posted_usd_per_gpu_hour", "price_source", "ram_gb", "reliability", "country", "net_up_mbps", "net_down_mbps", "cpu", "disk", "cuda_version", "pcie_rev", "pcie_width"];
       const lines = [columns.join(","), ...rows.map((row) => columns.map((key) => csvCell(key === "captured_at" ? result.captured_at : row[key])).join(","))];
       return new Response("\uFEFF" + lines.join("\r\n") + "\r\n", {
         headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="clore_5070ti_latest.csv"', "Cache-Control": "no-store" },

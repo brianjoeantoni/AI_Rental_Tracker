@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import collect
 import import_local
-from collect import DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_payload, price_bands
+from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_payload, price_bands
 
 
 class CloudStorageTests(unittest.TestCase):
@@ -32,10 +32,19 @@ class CloudStorageTests(unittest.TestCase):
         }
         for occupancy in (1, 0):
             payload["budget_occ"] = occupancy
+            payload["model_stats_json"] = json.dumps({"RTX 4090": {
+                "single_servers": 1, "single_rented": occupancy,
+                "single_ask_median": 0.20, "active_mean": 0.18,
+                "active_orders": 1,
+            }})
             self.conn.execute(SNAPSHOT_SQL, d1_payload(SNAPSHOT_SQL, payload)["params"])
             self.conn.execute(DAILY_SQL, (slot[:10],))
+            self.conn.execute("DELETE FROM cloud_model_daily WHERE date=?", (slot[:10],))
+            self.conn.execute(DAILY_MODEL_SQL, (slot[:10],))
         row = self.conn.execute("SELECT samples,budget_occ FROM cloud_daily").fetchone()
         self.assertEqual(row, (1, 0))
+        model_row = self.conn.execute("SELECT samples,occupancy FROM cloud_model_daily WHERE model='RTX 4090'").fetchone()
+        self.assertEqual(model_row, (1, 0))
 
     def test_recent_detail_is_one_row_per_slot(self) -> None:
         slot = "2026-11-27T00:02:00Z"
@@ -66,10 +75,15 @@ class CloudStorageTests(unittest.TestCase):
         market = {"all_servers": [{
             "id": 42, "gpu_array": ["RTX 5070 Ti"], "rented": True,
             "price": {"usd": {"on_demand_usd": 4.32}},
-            "specs": {"ram": 32, "net": {"cc": "ID", "up": 100, "down": 100}},
+            "specs": {"ram": 32, "pcie_rev": 4, "pcie_width": 8, "net": {"cc": "ID", "up": 100, "down": 100}},
+        }, {
+            "id": 43, "gpu_array": ["RTX 4090"], "rented": False,
+            "price": {"usd": {"on_demand_usd": 7.2}},
+            "specs": {"ram": 64, "pcie_rev": 4, "pcie_width": 16},
         }]}
         active = {"updated_at": 1795737600, "gpus": {
             "NVIDIA GeForce RTX 5070 Ti": {"on_demand": {"mean": 0.18, "median": 0.18, "orders": 1, "gpus": 1}},
+            "NVIDIA GeForce RTX 4090": {"on_demand": {"mean": 0.28, "median": 0.28, "orders": 2, "gpus": 2}},
         }}
         salad = {"updatedAt": "2026-11-27T00:00:00Z", "window": {
             "from": "2026-11-20T00:00:00Z", "to": "2026-11-27T00:00:00Z",
@@ -93,6 +107,22 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual((snap[2], snap[3]), (1, 0.18))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_recent_servers").fetchone()[0], 1)
         self.assertEqual(self.conn.execute("SELECT samples FROM cloud_daily").fetchone()[0], 1)
+        model = self.conn.execute("SELECT samples,occupancy,active_mean FROM cloud_model_daily WHERE model='RTX 4090'").fetchone()
+        self.assertEqual(model, (1, 0, 0.28))
+        rows = json.loads(self.conn.execute("SELECT rows_json FROM cloud_recent_servers").fetchone()[0])
+        self.assertEqual(rows[0]["pcie_width"], 8)
+
+    def test_model_stats_excludes_mixed_and_laptop_hosts(self) -> None:
+        def server(server_id, names, rented):
+            return {"id": server_id, "gpu_array": names, "rented": rented,
+                    "price": {"usd": {"on_demand_usd": 4.8}}, "specs": {}}
+        rows = [server(1, ["RTX 4090"], True), server(2, ["RTX 4090"], False),
+                server(3, ["RTX 4090", "RTX 5070 Ti"], True),
+                server(4, ["RTX 4090 Laptop GPU"], True)]
+        stats = collect.monitor.model_stats(rows, None)
+        self.assertEqual(stats["RTX 4090"]["single_servers"], 2)
+        self.assertEqual(stats["RTX 4090"]["single_rented"], 1)
+        self.assertNotIn("RTX 4090 Laptop GPU", stats)
 
     def test_existing_local_snapshot_can_be_imported_twice(self) -> None:
         original_path = collect.monitor.DB_PATH

@@ -9,17 +9,17 @@ The free cloud path reuses the pattern in `BTC-Futures`: a small Cloudflare Cron
 The dashboard and D1 database are live at <https://rental-signal.pages.dev/>. The cloud collector and Cron dispatch still need their scoped API tokens. The local scheduled task continues in the meantime.
 
 1. Source is published at <https://github.com/brianjoeantoni/AI_Rental_Tracker>. Do not commit `data/`, `.wrangler/`, or any secrets. Public repositories have free standard GitHub-hosted Actions runners; private repositories have limited included usage.
-2. The Cloudflare D1 database `rental-signal` has been created and `cloud/schema.sql` applied. For a new environment, sign in with `npx wrangler login`, create the database with `npx wrangler d1 create rental-signal`, copy its ID into `wrangler.jsonc`, and apply the schema with `npx wrangler d1 execute rental-signal --remote --file cloud/schema.sql`.
+2. The Cloudflare D1 database `rental-signal` has been created, `cloud/schema.sql` applied, and `cloud/migrations/0002_model_history.sql` applied to the live database. For a new environment, sign in with `npx wrangler login`, create the database with `npx wrangler d1 create rental-signal`, copy its ID into `wrangler.jsonc`, and apply `cloud/schema.sql`. The migration file is only for databases created before model history was added.
 3. Create a fine-grained Cloudflare API token with D1 Read and D1 Write permissions for this database. Add `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, and `CLOUDFLARE_D1_TOKEN` as GitHub Actions repository secrets. Never put their values in the repository or in `VITE_` variables.
 4. The Pages project is deployed by Wrangler direct upload, so pushing source to GitHub does not redeploy the dashboard. After changes, run `npm run build` and `npx wrangler pages deploy dist --project-name rental-signal --branch main`. The checked-in `wrangler.jsonc` binds D1 as `DB`; `.env.production` sets `VITE_CLOUD_MODE=true`. Set an `ADMIN_TOKEN` Pages secret for adding PRL observations through the dashboard.
 5. Edit `cloud/scheduler/wrangler.jsonc` with the GitHub owner, repository, and default branch. Create a fine-grained GitHub token restricted to that repository with **Actions: Read and write**. Store it as a Cloudflare Worker secret: `npx wrangler secret put GITHUB_DISPATCH_TOKEN --config cloud/scheduler/wrangler.jsonc`. Deploy the scheduler: `npx wrangler deploy --config cloud/scheduler/wrangler.jsonc`.
 6. Manually run **Actions → Capture GPU marketplace → Run workflow** once. Verify that it succeeds, the Pages dashboard has a fresh capture, and a second manual run updates the data. Check that the cloud runner can reach Clore and Salad. Then verify the Cron Worker dispatches on its own before turning off the Windows task.
 
-If you want the observations already recorded on this PC in the cloud dashboard, set the three `CLOUDFLARE_*` values in your local terminal and run `python cloud/import_local.py`. The import is idempotent. It imports compact observations and recent server rows; the original compressed source rows remain in the local SQLite file.
+The local observations through November 28, 2026 were imported into D1. To import later local observations, set the three `CLOUDFLARE_*` values in your local terminal and run `python cloud/import_local.py`. The import is idempotent. It imports compact observations and recent server rows; the original compressed source rows remain in the local SQLite file.
 
 The scheduled slots are `:02`, `:17`, `:32`, and `:47` UTC each hour. GitHub Actions still has no guaranteed start time. The collector stores both the scheduled slot and the actual capture timestamp; the dashboard flags stale captures and missing slots. If a workflow fails, review its GitHub Actions log. The scheduler's dispatch errors appear in Cloudflare Worker logs.
 
-**Free-tier retention:** D1 Free currently allows 500 MB per database, 5 GB across the account, and 100,000 rows written per day. This design retains two years of compact 15-minute observations, seven days of normalized server-level rows, and daily price/occupancy averages for longer comparison. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size and write counts monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
+**Free-tier retention:** D1 Free currently allows 500 MB per database, 5 GB across the account, and 100,000 rows written per day. Model-level statistics make each capture larger, so this design retains one year of compact 15-minute observations, seven days of normalized server-level rows, and daily price/occupancy/model averages for longer comparison. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size and write counts monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
 
 ## Run it in VS Code
 
@@ -51,7 +51,8 @@ You can also capture once with `python backend/monitor.py collect` or the dashbo
 
 ## What is recorded
 
-- **Clore marketplace, every 15 minutes:** pure desktop RTX 5070 Ti server ID, GPU count, free GPU count, posted on-demand USD price per GPU-hour, price currency source, RAM, reliability, network upload/download speed, country, CPU, disk, rating count, and the compressed original JSON for the matching servers.
+- **Clore marketplace, every 15 minutes:** pure desktop RTX 5070 Ti server ID, GPU count, free GPU count, posted on-demand USD price per GPU-hour, price currency source, RAM, reliability, network upload/download speed, country, CPU, disk, rating count, source-reported PCIe generation and lane width, and the compressed original JSON for the matching servers.
+- **Other desktop RTX models, every 15 minutes from November 28, 2026:** model-level counts, single GPU posted median, sampled occupancy, active-order mean and order count for RTX 20/30/40/50 series. Mixed GPU servers and laptops are excluded from this comparison. Historic local 5070 Ti snapshots were backfilled; other models cannot be reconstructed from the earlier 5070 Ti-only archive.
 - **Clore active orders, every 15 minutes:** source-reported mean and median USD/GPU-hour prices plus GPU and order counts for on-demand and spot rentals.
 - **Salad earnings feed:** the published rolling seven-day RTX 5070 Ti earnings statistics, saved once per source update.
 - **PRL context:** manually entered mining revenue estimates with a source and note. The app does not infer which GPU rentals are mining.
@@ -64,6 +65,10 @@ The database is at `data/monitor.sqlite3`. The dashboard exports all Clore serve
 
 **Clore active-order price** is a source-reported price on running orders, not an audited net host payout. **Clore posted price** is an open or rented server's on-demand quote. **Salad mean earnings** uses Salad's own rolling window and should not be treated as a Clore rental price. The sources do not label AI versus PRL mining workload.
 
+**PCIe link** is Clore's reported link generation and width at capture. An idle GPU can downshift, and a multi GPU server has only one server-level value. The lane chart therefore uses single GPU listings. It is not a verified slot-wiring or load-bandwidth measurement.
+
+**Fork study** keeps exact GPU models separate because model mix and price levels differ. Single GPU posted asks and occupancy use one GPU hosts; the active-order mean covers orders across server sizes for that model. Enter the actual UTC mainnet activation date and a source URL in the dashboard only after it is confirmed; the comparison uses the 14 calendar days on each side and reports how many days were sampled. The date marker and source URL are saved in this browser, not D1. The [FP8 consensus merge](https://github.com/pearl-research-labs/pearl/pull/528) on November 26, 2026 did not schedule mainnet activation. The [Ada device proposal](https://github.com/pearl-research-labs/pips/pull/16) remained open as checked November 28, 2026. A pre/post shift cannot by itself establish that PRL caused it.
+
 This project begins recording when it starts. It cannot recreate past card-level snapshots that were never archived. Power loss, sleep, network outages, API changes, or a stopped Windows task will create gaps.
 
 ## Source endpoints
@@ -74,6 +79,6 @@ This project begins recording when it starts. It cannot recreate past card-level
 
 ## Local API
 
-`GET /api/summary`, `GET /api/history?days=30`, `GET /api/servers`, `GET /api/prl`, `GET /api/export.csv`, `POST /api/collect`, and `POST /api/prl`.
+`GET /api/summary`, `GET /api/history?days=30`, `GET /api/model-history?days=30&model=RTX%204090`, `GET /api/servers`, `GET /api/prl`, `GET /api/export.csv`, `POST /api/collect`, and `POST /api/prl`.
 
 The API binds to `127.0.0.1` only. It is intended for local research, not public deployment.
