@@ -32,6 +32,8 @@ npm run dev
 
 Open the local URL printed by Vite (normally <http://localhost:5173/>). `npm run dev` starts both the Python API and Vite, and stops both when you press Ctrl+C. Vite proxies `/api` to Python at `127.0.0.1:8765`. If you run `npm run dev:web` by itself, you must start `npm run api` in another terminal.
 
+The dashboard uses the shadcn sidebar layout and supports **Light**, **Dark**, and **System** from the theme button in the header. New browsers start in light mode; the choice is saved locally. Theme values live in `src/index.css`, and `ThemeProvider` applies the document-level `.dark` class. When adding UI, use semantic classes such as `bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, and `border-border`. Charts use `--chart-*` CSS variables so their colors follow the theme. Avoid fixed light or dark hex colors in components.
+
 The **AI Rental Tracker Collector** Windows scheduled task was installed on this PC on November 27, 2026. It runs `python backend/monitor.py collect` every 15 minutes, even when the dashboard is closed. Keep the PC awake and connected; missed time cannot be reconstructed from the current marketplace feed. If you move the project folder or Python installation, run the installer again.
 
 ```powershell

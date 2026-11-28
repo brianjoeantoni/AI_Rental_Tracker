@@ -4,7 +4,24 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Local research dashboard for RTX 5070 Ti rental prices and occupancy on Clore and Salad." />
+    <script>
+      const savedTheme = localStorage.getItem("rental-signal:theme") || "light";
+      const resolvedTheme =
+        savedTheme === "system"
+          ? matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light"
+          : savedTheme;
+      document.documentElement.classList.toggle(
+        "dark",
+        resolvedTheme === "dark",
+      );
+      document.documentElement.style.colorScheme = resolvedTheme;
+    </script>
+    <meta
+      name="description"
+      content="Local research dashboard for RTX 5070 Ti rental prices and occupancy on Clore and Salad."
+    />
     <title>Rental Signal · GPU Market Monitor</title>
   </head>
   <body>
