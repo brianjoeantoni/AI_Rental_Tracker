@@ -1,6 +1,6 @@
 # Rental Signal
 
-Research dashboard for desktop GeForce **RTX 30, 40, and 50 series** rental supply, prices, and sampled occupancy on Clore, with Salad's published earnings feed for comparison. The interface uses React, TypeScript, Tailwind CSS, and shadcn/ui. The collector and local API use Python's standard library and SQLite.
+Research dashboard for desktop GeForce **RTX 30, 40, and 50 series** rental supply, prices, and sampled occupancy on Clore, with daily samples from Salad's Network Monitor for comparison. The interface uses React, TypeScript, Tailwind CSS, and shadcn/ui. The collector and local API use Python's standard library and SQLite.
 
 ## Free cloud recorder
 
@@ -8,10 +8,10 @@ The free cloud path reuses the pattern in `BTC-Futures`: a small Cloudflare Cron
 
 The dashboard and D1 database are live at <https://rental-signal.pages.dev/>. The Cloudflare Cron Worker is deployed with a repository-scoped dispatch token. Its first automatic GitHub Actions run completed successfully on December 2, 2026 at 07:47 UTC and wrote a fresh D1 snapshot. The cloud recorder does not require this computer to stay on; the separate local scheduled task continues recording locally when it is on.
 
-The common desktop RTX model study baseline was reset on **December 2, 2026 at 08:19:40 UTC**. The first new capture completed at 08:19:55 UTC with 26 eligible models. Earlier cloud snapshots, daily rollups, and collector runs were cleared after exporting and verifying the 95-snapshot database backup at `data/backups/cloud-before-common-baseline-2026-12-02.sql`. This backup is local and ignored by Git. The separate local SQLite archive was preserved. Salad's published rolling seven-day earnings window naturally includes dates before the study baseline; it is not a marketplace snapshot.
+The common desktop RTX model study baseline was reset on **December 2, 2026 at 08:19:40 UTC**. The first new capture completed at 08:19:55 UTC with 26 eligible models. Earlier cloud snapshots, daily rollups, and collector runs were cleared after exporting and verifying the 95-snapshot database backup at `data/backups/cloud-before-common-baseline-2026-12-02.sql`. This backup is local and ignored by Git. The separate local SQLite archive was preserved. Historical Salad seven-day feed records remain separate from the new daily Network Monitor samples.
 
 1. Source is published at <https://github.com/brianjoeantoni/AI_Rental_Tracker>. Do not commit `data/`, `.wrangler/`, or any secrets. Public repositories have free standard GitHub-hosted Actions runners; private repositories have limited included usage.
-2. The Cloudflare D1 database `rental-signal` has been created and `cloud/schema.sql` applied. Existing installations also require `cloud/migrations/0002_model_history.sql`, `cloud/migrations/0003_median_model_cohorts.sql`, and `cloud/migrations/0004_history_query_indexes.sql` in order. For a new environment, sign in with `npx wrangler login`, create the database with `npx wrangler d1 create rental-signal`, copy its ID into `wrangler.jsonc`, and apply `cloud/schema.sql`.
+2. The Cloudflare D1 database `rental-signal` has been created and `cloud/schema.sql` applied. Existing installations also require `cloud/migrations/0002_model_history.sql`, `cloud/migrations/0003_median_model_cohorts.sql`, `cloud/migrations/0004_history_query_indexes.sql`, and `cloud/migrations/0005_salad_monitor_daily.sql` in order. The last migration was applied to the live database on December 2, 2026. For a new environment, sign in with `npx wrangler login`, create the database with `npx wrangler d1 create rental-signal`, copy its ID into `wrangler.jsonc`, and apply `cloud/schema.sql`.
 3. Create a fine-grained Cloudflare API token with D1 Read and D1 Write permissions for this database. Add `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, and `CLOUDFLARE_D1_TOKEN` as GitHub Actions repository secrets. Never put their values in the repository or in `VITE_` variables.
 4. The Pages project is deployed by Wrangler direct upload, so pushing source to GitHub does not redeploy the dashboard. After changes, run `npm run build` and `npx wrangler pages deploy dist --project-name rental-signal --branch main`. The checked-in `wrangler.jsonc` binds D1 as `DB`; `.env.production` sets `VITE_CLOUD_MODE=true`. Set an `ADMIN_TOKEN` Pages secret for adding PRL observations through the dashboard.
 5. Edit `cloud/scheduler/wrangler.jsonc` with the GitHub owner, repository, and default branch. Create a fine-grained GitHub token restricted to that repository with **Actions: Read and write**. Deploy the scheduler with `npx wrangler deploy --config cloud/scheduler/wrangler.jsonc`, then store the token as a Cloudflare Worker secret with `npx wrangler secret put GITHUB_DISPATCH_TOKEN --config cloud/scheduler/wrangler.jsonc` (or add a Secret under the Worker's runtime variables and deploy the change).
@@ -21,7 +21,7 @@ The local observations through November 28, 2026 were imported into D1 before th
 
 The scheduled slots are `:02`, `:17`, `:32`, and `:47` UTC each hour. GitHub Actions still has no guaranteed start time. The collector stores both the scheduled slot and the actual capture timestamp; the dashboard flags stale captures and missing slots. If a workflow fails, review its GitHub Actions log. The scheduler's dispatch errors appear in Cloudflare Worker logs.
 
-**Free-tier retention:** Model-level statistics make each capture larger. The design retains 180 days of compact 15-minute observations, one day of normalized server-level rows, and daily price/occupancy/model averages for longer comparison. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size, rows read, and rows written monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
+**Free-tier retention:** Model-level statistics make each capture larger. The design retains 180 days of compact 15-minute Clore observations, one day of normalized server-level rows, and daily price/occupancy/model averages for longer comparison. Salad Network Monitor samples are stored once per UTC day as one compact row of supported desktop models. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size, rows read, and rows written monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
 
 ## Run it in VS Code
 
@@ -34,7 +34,7 @@ npm run dev
 
 Open the local URL printed by Vite (normally <http://localhost:5173/>). `npm run dev` starts both the Python API and Vite, and stops both when you press Ctrl+C. Vite proxies `/api` to Python at `127.0.0.1:8765`. If you run `npm run dev:web` by itself, you must start `npm run api` in another terminal.
 
-The dashboard uses the shadcn sidebar layout and supports **Light**, **Dark**, and **System** from the theme button in the header. New browsers start in light mode; the choice is saved locally. Theme values live in `src/index.css`, and `ThemeProvider` applies the document-level `.dark` class. When adding UI, use semantic classes such as `bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, and `border-border`. Charts use `--chart-*` CSS variables so their colors follow the theme. Avoid fixed light or dark hex colors in components.
+The dashboard uses the shadcn sidebar layout and a one-click **Light/Dark** theme button in the header. New browsers start in light mode; the choice is saved locally. Theme values live in `src/index.css`, and `ThemeProvider` applies the document-level `.dark` class. When adding UI, use semantic classes such as `bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, and `border-border`. Charts use `--chart-*` CSS variables so their colors follow the theme. Avoid fixed light or dark hex colors in components.
 
 The **AI Rental Tracker Collector** Windows scheduled task was installed on this PC on November 27, 2026. It runs `python backend/monitor.py collect` every 15 minutes, even when the dashboard is closed. Keep the PC awake and connected; missed time cannot be reconstructed from the current marketplace feed. If you move the project folder or Python installation, run the installer again.
 
@@ -58,7 +58,7 @@ You can also capture once with `python backend/monitor.py collect` or the dashbo
 - **Clore marketplace, every 15 minutes:** homogeneous desktop GeForce RTX 30/40/50 server model and ID, GPU count, free GPU count, posted on-demand USD price per GPU-hour, price currency source, RAM, reliability, network upload/download speed, country, CPU, disk, rating count, source-reported PCIe generation and lane width, and the compressed original JSON for matching servers. Datacenter, workstation, laptop, mixed GPU, and RTX 20 series hosts are excluded.
 - **Model statistics:** model-level counts, single GPU posted median, sampled occupancy, median price cohort occupancy, active-order mean and order count. Counts and medians for other RTX models were captured from November 28, 2026; their server-level rows and median occupancy cohorts start with this expansion. Historic local 5070 Ti snapshots were backfilled, but earlier server details for other models cannot be reconstructed.
 - **Clore active orders, every 15 minutes:** source-reported mean and median USD/GPU-hour prices plus GPU and order counts for on-demand and spot rentals.
-- **Salad earnings feed:** the published rolling seven-day earnings statistics for supported desktop GeForce RTX classes, saved once per source update. Unsupported classes remain blank.
+- **Salad Network Monitor:** one sample per UTC day of the current average and top-25% average hourly earnings, rate range, and demand tier for supported desktop GeForce RTX models. The collector retries on later runs if the daily sample is missing. Unsupported classes remain blank. This is a daily *sample* of a live metric, not a 24-hour average.
 - **PRL context:** manually entered mining revenue estimates with a source and note. The app does not infer which GPU rentals are mining.
 
 The database is at `data/monitor.sqlite3`. The dashboard exports all Clore server observations as CSV. The raw source rows are also compressed in SQLite for later audit or reprocessing.
@@ -69,7 +69,7 @@ The database is at `data/monitor.sqlite3`. The dashboard exports all Clore serve
 
 The price split is recalculated from each model's median posted ask among priced single GPU servers at each capture. At or below median and above median are relative cohorts; the median changes over time. Older model snapshots without server-level detail have no cohort history and appear as gaps.
 
-**Clore active-order price** is a source-reported price on running orders, not an audited net host payout. **Clore posted price** is an open or rented server's on-demand quote. **Salad mean earnings** uses Salad's own rolling window and should not be treated as a Clore rental price. The sources do not label AI versus PRL mining workload.
+**Clore active-order price** is a source-reported price on running orders, not an audited net host payout. **Clore posted price** is an open or rented server's on-demand quote. **Salad sampled average earnings** comes from Salad's live Network Monitor and should not be treated as a Clore rental price or a payout guarantee for one host. Previous seven-day Salad feed records remain in the database for audit, but new captures use the Network Monitor. The sources do not label AI versus PRL mining workload.
 
 **PCIe link** is Clore's reported link generation and width at capture. An idle GPU can downshift, and a multi GPU server has only one server-level value. The lane chart therefore uses single GPU listings. It is not a verified slot-wiring or load-bandwidth measurement.
 
@@ -81,10 +81,10 @@ This project begins recording when it starts. It cannot recreate past card-level
 
 - [Clore marketplace feed](https://clore.ai/webapi/marketplace/servers) and [Clore pricing documentation](https://docs.clore.ai/guides/getting-started/pricing)
 - [Clore active-order prices](https://api.clore.ai/v1/gpu_mean_prices) and [Clore changelog](https://clore.ai/changelog)
-- [Salad earning-rates feed](https://cdn.salad.com/site-data/earning-rates.json) and [Salad Network Monitor definitions](https://support.salad.com/faq/jobs/network-monitor/)
+- [Salad Network Monitor endpoint](https://app-api.salad.com/api/v2/demand-monitor/gpu) and [Salad Network Monitor definitions](https://support.salad.com/faq/jobs/network-monitor/). The endpoint is used by Salad's site but is not a documented public API contract; monitor for changes.
 
 ## Local API
 
-`GET /api/summary`, `GET /api/history?days=30`, `GET /api/model-history?days=30&model=RTX%204090`, `GET /api/servers`, `GET /api/prl`, `GET /api/export.csv`, `POST /api/collect`, and `POST /api/prl`.
+`GET /api/summary`, `GET /api/history?days=30`, `GET /api/model-history?days=30&model=RTX%204090`, `GET /api/salad-history?days=30&model=RTX%205070%20Ti`, `GET /api/servers`, `GET /api/prl`, `GET /api/export.csv`, `POST /api/collect`, and `POST /api/prl`.
 
 The API binds to `127.0.0.1` only. It is intended for local research, not public deployment.

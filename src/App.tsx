@@ -32,6 +32,7 @@ import {
   type Cohort,
   type ModelHistoryPoint,
   type PrlObservation,
+  type SaladHistoryPoint,
   type Server,
   type Summary,
 } from "@/lib/api";
@@ -369,6 +370,31 @@ function ForkPriceChart({
   );
 }
 
+function SaladEarningsChart({ points }: { points: SaladHistoryPoint[] }) {
+  if (points.length < 2)
+    return <EmptyChart message="Collect at least two daily Salad Network Monitor samples to see a trend." />;
+  const byDate = new Map(points.map((point) => [point.date, point]));
+  const data: SaladHistoryPoint[] = [];
+  for (let day = new Date(`${points[0].date}T00:00:00Z`);
+    day <= new Date(`${points[points.length - 1].date}T00:00:00Z`);
+    day.setUTCDate(day.getUTCDate() + 1)) {
+    const date = day.toISOString().slice(0, 10);
+    data.push(byDate.get(date) ?? { date, captured_at: "", mean: null, top25_mean: null });
+  }
+  return <div className="h-[260px] w-full">
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={data} margin={{ top: 10, right: 10, left: -18, bottom: 0 }}>
+        <CartesianGrid stroke="var(--border)" strokeDasharray="4 5" vertical={false} />
+        <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={22} />
+        <YAxis domain={["auto", "auto"]} tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(n: number) => `$${n.toFixed(2)}`} />
+        <ChartTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }} formatter={(value, name) => [money(Number(value), 4), name === "mean" ? "Network average" : "Top 25% average"]} />
+        <Line type="monotone" dataKey="mean" stroke="var(--chart-5)" strokeWidth={2.5} dot={false} connectNulls={false} />
+        <Line type="monotone" dataKey="top25_mean" stroke="var(--chart-3)" strokeWidth={2} dot={false} connectNulls={false} />
+      </LineChart>
+    </ResponsiveContainer>
+  </div>;
+}
+
 function ForkOccupancyChart({
   points,
   forkDate,
@@ -466,6 +492,7 @@ function SourceLink({
 function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [modelHistory, setModelHistory] = useState<ModelHistoryPoint[]>([]);
+  const [saladHistory, setSaladHistory] = useState<SaladHistoryPoint[]>([]);
   const [selectedModel, setSelectedModel] = useState(
     () => window.localStorage.getItem("rental-signal:model") ?? "RTX 5070 Ti",
   );
@@ -493,14 +520,16 @@ function App() {
 
   const load = useCallback(async () => {
     try {
-      const [s, mh, m, p] = await Promise.all([
+      const [s, mh, sh, m, p] = await Promise.all([
         api.summary(),
         api.modelHistory(period, selectedModel),
+        api.saladHistory(period, selectedModel),
         api.servers(),
         api.prl(),
       ]);
       setSummary(s);
       setModelHistory(mh.points);
+      setSaladHistory(sh.points);
       setServers(m.servers);
       setPrl(p.observations);
       setCheckedAt(Date.now());
@@ -589,7 +618,7 @@ function App() {
     (server) => medianAsk != null && server.posted_usd_per_gpu_hour! > medianAsk,
   ));
   const singleCohort = serverCohort(selectedServers.filter((server) => server.gpu_count === 1));
-  const selectedSalad = summary?.salad?.by_model?.[selectedModel];
+  const selectedSalad = summary?.salad_monitor?.by_model?.[selectedModel];
 
   const visibleServers = (() => {
     const rows = selectedServers.filter((s) => s.posted_usd_per_gpu_hour != null);
@@ -724,7 +753,7 @@ function App() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="size-1.5 rounded-full bg-purple" />
-                Salad earnings feed
+                Salad Network Monitor
               </div>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -890,12 +919,12 @@ function App() {
                 />
                 <StatCard
                   icon={TrendingUp}
-                  label="Salad 7-day mean earnings"
+                  label="Salad sampled average earnings"
                   value={money(selectedSalad?.mean, 4)}
                   detail={
-                    selectedSalad && summary?.salad
-                      ? `${summary.salad.window_from} to ${summary.salad.window_to} · published hourly mean`
-                      : "No published Salad class for this model"
+                    selectedSalad && summary?.salad_monitor
+                      ? `Daily Network Monitor sample · ${localTime(summary.salad_monitor.captured_at)} · USD/hr${selectedSalad.variant_names.length ? " · includes variants" : ""}`
+                      : "No daily Network Monitor sample for this model"
                   }
                   accent="bg-purple/10 text-purple"
                 />
@@ -991,10 +1020,10 @@ function App() {
                     </div>
                     <div className="flex justify-between gap-3 border-b border-border pb-3">
                       <span className="text-muted-foreground">
-                        Salad source updated
+                        Salad daily sample
                       </span>
                       <span className="text-right text-foreground">
-                        {localTime(summary?.salad?.updated_at)}
+                        {localTime(summary?.salad_monitor?.captured_at)}
                       </span>
                     </div>
                     <div className="flex justify-between gap-3">
@@ -1032,8 +1061,7 @@ function App() {
                     Time series
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Daily mean of 15-minute market snapshots; days with missing
-                    samples remain incomplete.
+                    Clore charts average 15-minute snapshots. Salad charts use one sample per UTC day; missing days remain gaps.
                   </p>
                 </div>
                 <div className="flex rounded-lg border border-border bg-muted p-1">
@@ -1049,7 +1077,7 @@ function App() {
                   ))}
                 </div>
               </div>
-              <div className="grid gap-5 xl:grid-cols-2">
+              <div className="grid gap-5 xl:grid-cols-3">
                 <Card className="border-border bg-card shadow-none">
                   <CardHeader>
                     <CardTitle className="text-base text-foreground">
@@ -1077,6 +1105,17 @@ function App() {
                   </CardHeader>
                   <CardContent>
                     <ForkPriceChart points={modelHistory} forkDate="" />
+                  </CardContent>
+                </Card>
+                <Card className="border-border bg-card shadow-none">
+                  <CardHeader>
+                    <CardTitle className="text-base text-foreground">Salad Network Monitor · {selectedModel}</CardTitle>
+                    <CardDescription className="text-xs text-muted-foreground">
+                      Daily sampled network and top 25% average · USD/hour{selectedSalad?.variant_names.length ? " · includes variants" : ""}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <SaladEarningsChart points={saladHistory} />
                   </CardContent>
                 </Card>
               </div>
@@ -1596,10 +1635,12 @@ function App() {
                       payout.
                     </p>
                     <p>
-                      Salad’s feed gives a rolling seven-day mean for supported
-                      GPU classes. Models without a published class show no value.
-                      It is a different measure from Clore’s active
-                      rental price, so the dashboard does not combine them.
+                      Salad’s Network Monitor reports current average earnings
+                      across Chefs with each supported GPU. We save one reading
+                      per UTC day, so the value can be up to a day old. Models
+                      without a published class show no value. This is separate
+                      from Clore’s active rental price and is not an individual
+                      host payout guarantee.
                     </p>
                     <div className="flex flex-wrap gap-x-5 gap-y-1">
                       <SourceLink href="https://clore.ai/changelog">

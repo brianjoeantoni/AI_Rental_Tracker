@@ -57,6 +57,18 @@ export type Summary = {
       work: number | null;
     }>;
   } | null;
+  salad_monitor: {
+    date: string;
+    captured_at: string;
+    by_model: Record<string, {
+      mean: number | null;
+      top25_mean: number | null;
+      min: number | null;
+      max: number | null;
+      demand_tier: string | null;
+      variant_names: string[];
+    }>;
+  } | null;
   last_run: {
     started_at: string;
     finished_at: string | null;
@@ -88,6 +100,13 @@ export type ModelHistoryPoint = {
   ask_median: number | null;
   active_mean: number | null;
   active_orders: number | null;
+};
+
+export type SaladHistoryPoint = {
+  date: string;
+  captured_at: string;
+  mean: number | null;
+  top25_mean: number | null;
 };
 
 export type Server = {
@@ -149,6 +168,10 @@ export const api = {
   modelHistory: (days: number, model: string) =>
     request<{ days: number; model: string; points: ModelHistoryPoint[] }>(
       `/api/model-history?days=${days}&model=${encodeURIComponent(model)}`,
+    ),
+  saladHistory: (days: number, model: string) =>
+    request<{ days: number; model: string; points: SaladHistoryPoint[] }>(
+      `/api/salad-history?days=${days}&model=${encodeURIComponent(model)}`,
     ),
   servers: () =>
     request<{ captured_at: string | null; servers: Server[] }>("/api/servers"),

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import collect
 import import_local
-from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SALAD_SQL, SNAPSHOT_SQL, d1_payload, day_bounds, price_bands
+from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SALAD_MONITOR_SQL, SNAPSHOT_SQL, d1_payload, day_bounds, price_bands
 
 
 class CloudStorageTests(unittest.TestCase):
@@ -77,13 +77,14 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual(bands["18"], {"servers": 2, "gpus": 3, "rented_gpus": 2})
         self.assertEqual(bands["unknown"]["rented_gpus"], 0)
 
-    def test_salad_refreshes_model_classes_for_same_source_timestamp(self) -> None:
-        payload = {"updated_at": "2026-12-02T00:00:00Z", "captured_at": "2026-12-02T00:01:00Z", "data_json": '{"mean":0.1}'}
-        self.conn.execute(SALAD_SQL, d1_payload(SALAD_SQL, payload)["params"])
-        payload["data_json"] = '{"by_model":{"RTX 4090":{"mean":0.2}}}'
-        self.conn.execute(SALAD_SQL, d1_payload(SALAD_SQL, payload)["params"])
-        saved = self.conn.execute("SELECT data_json FROM cloud_salad").fetchone()[0]
-        self.assertIn("RTX 4090", saved)
+    def test_salad_monitor_keeps_one_sample_per_day(self) -> None:
+        payload = {"date": "2026-12-02", "captured_at": "2026-12-02T00:01:00Z", "data_json": '{"RTX 5070 Ti":{"mean":0.098}}'}
+        self.conn.execute(SALAD_MONITOR_SQL, d1_payload(SALAD_MONITOR_SQL, payload)["params"])
+        payload["data_json"] = '{"RTX 5070 Ti":{"mean":0.2}}'
+        self.conn.execute(SALAD_MONITOR_SQL, d1_payload(SALAD_MONITOR_SQL, payload)["params"])
+        saved = self.conn.execute("SELECT data_json FROM cloud_salad_monitor_daily").fetchone()[0]
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_salad_monitor_daily").fetchone()[0], 1)
+        self.assertEqual(json.loads(saved)["RTX 5070 Ti"]["mean"], 0.098)
 
     def test_full_capture_preserves_scheduled_and_actual_times(self) -> None:
         slot = collect.monitor.utc_now()
@@ -100,10 +101,8 @@ class CloudStorageTests(unittest.TestCase):
             "NVIDIA GeForce RTX 5070 Ti": {"on_demand": {"mean": 0.18, "median": 0.18, "orders": 1, "gpus": 1}},
             "NVIDIA GeForce RTX 4090": {"on_demand": {"mean": 0.28, "median": 0.28, "orders": 2, "gpus": 2}},
         }}
-        salad = {"updatedAt": "2026-11-27T00:00:00Z", "window": {
-            "from": "2026-11-20T00:00:00Z", "to": "2026-11-27T00:00:00Z",
-        }, "classes": [{"id": "rtx-5070-ti", "mean": 0.15, "p25": 0.1, "p75": 0.2, "p99": 0.3, "work": 1}]}
-        responses = {collect.monitor.MARKET_URL: market, collect.monitor.ACTIVE_URL: active, collect.monitor.SALAD_URL: salad}
+        salad = {"RTX 5070 Ti": {"mean": 0.098, "top25_mean": 0.104}}
+        responses = {collect.monitor.MARKET_URL: market, collect.monitor.ACTIVE_URL: active}
 
         def local_batch(statements):
             with self.conn:
@@ -114,8 +113,13 @@ class CloudStorageTests(unittest.TestCase):
         self.addCleanup(setattr, collect.monitor, "DB_PATH", original_path)
         with patch.dict(os.environ, {"CAPTURE_SLOT": slot}), \
              patch.object(collect.monitor, "fetch_json", side_effect=lambda url: responses[url]), \
+             patch.object(collect.monitor, "fetch_salad_monitor", return_value=salad) as salad_fetch, \
+             patch.object(collect, "salad_sample_exists", side_effect=lambda date: self.conn.execute(
+                 "SELECT 1 FROM cloud_salad_monitor_daily WHERE date=?", (date,)).fetchone() is not None), \
              patch.object(collect, "d1_batch", side_effect=local_batch):
             collect.collect()
+            collect.collect()
+        self.assertEqual(salad_fetch.call_count, 1)
         snap = self.conn.execute("SELECT slot_at, captured_at, budget_occ, active_price FROM cloud_snapshots").fetchone()
         self.assertEqual(snap[0], slot)
         self.assertTrue(snap[1].endswith("Z"))
@@ -128,6 +132,7 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual({row["model"] for row in rows}, {"RTX 5070 Ti", "RTX 4090"})
         self.assertEqual(rows[0]["pcie_width"], 8)
         self.assertEqual(self.conn.execute("SELECT below_median_occupancy FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()[0], 1)
+        self.assertEqual(json.loads(self.conn.execute("SELECT data_json FROM cloud_salad_monitor_daily").fetchone()[0]), salad)
 
     def test_model_stats_excludes_mixed_and_laptop_hosts(self) -> None:
         def server(server_id, names, rented):

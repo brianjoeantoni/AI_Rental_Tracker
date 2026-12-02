@@ -18,9 +18,10 @@ export async function onRequest(context) {
     if (request.method === "GET" && route === "/api/summary") {
       const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
       const retentionAgo = new Date(Date.now() - 180 * 86400_000).toISOString().slice(0, 10);
-      const [snapshot, salad, run, count, scheduled, studyStart] = await Promise.all([
+      const [snapshot, salad, saladMonitor, run, count, scheduled, studyStart] = await Promise.all([
         db.prepare("SELECT summary_json, model_stats_json FROM cloud_snapshots ORDER BY captured_at DESC LIMIT 1").first(),
         db.prepare("SELECT data_json FROM cloud_salad ORDER BY updated_at DESC LIMIT 1").first(),
+        db.prepare("SELECT date,captured_at,data_json FROM cloud_salad_monitor_daily ORDER BY date DESC LIMIT 1").first(),
         db.prepare("SELECT started_at, finished_at, success, errors FROM cloud_runs ORDER BY slot_at DESC LIMIT 1").first(),
         db.prepare("SELECT COALESCE(SUM(samples), 0) AS n FROM cloud_daily WHERE date >= ?").bind(retentionAgo).first(),
         db.prepare("SELECT MIN(slot_at) AS first_slot, MAX(slot_at) AS last_slot, COUNT(*) AS n FROM cloud_snapshots WHERE slot_at >= ? AND substr(slot_at,15,2) IN ('02','17','32','47')").bind(weekAgo).first(),
@@ -32,6 +33,7 @@ export async function onRequest(context) {
       return json({
         latest: snapshot ? { ...JSON.parse(snapshot.summary_json), model_stats: JSON.parse(snapshot.model_stats_json) } : null,
         salad: salad ? JSON.parse(salad.data_json) : null,
+        salad_monitor: saladMonitor ? { date: saladMonitor.date, captured_at: saladMonitor.captured_at, by_model: JSON.parse(saladMonitor.data_json) } : null,
         last_run: run ?? null,
         snapshot_count: count?.n ?? 0,
         study_started_at: studyStart?.value ?? null,
@@ -60,6 +62,22 @@ export async function onRequest(context) {
       const result = await db.prepare(
         "SELECT date, model, samples, single_servers, occupancy, ask_median, active_mean, active_orders, below_median_occupancy, above_median_occupancy FROM cloud_model_daily WHERE date >= ? AND model = ? ORDER BY date",
       ).bind(cutoff, model).all();
+      return json({ days, model, points: result.results });
+    }
+
+    if (request.method === "GET" && route === "/api/salad-history") {
+      const rawDays = Number(url.searchParams.get("days") || 30);
+      if (!Number.isInteger(rawDays)) return json({ error: "days must be an integer" }, 400);
+      const days = Math.max(1, Math.min(1825, rawDays));
+      const model = url.searchParams.get("model") || "RTX 5070 Ti";
+      if (!/^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$/.test(model)) return json({ error: "invalid model" }, 400);
+      const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+      const result = await db.prepare(
+        `SELECT date,captured_at,
+          json_extract(data_json, '$."' || ? || '".mean') AS mean,
+          json_extract(data_json, '$."' || ? || '".top25_mean') AS top25_mean
+         FROM cloud_salad_monitor_daily WHERE date>=? ORDER BY date`,
+      ).bind(model, model, cutoff).all();
       return json({ days, model, points: result.results });
     }
 

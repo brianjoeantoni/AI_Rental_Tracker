@@ -78,6 +78,23 @@ def d1_batch(statements: list[dict]) -> None:
     raise RuntimeError("D1 write failed") from last_error
 
 
+def salad_sample_exists(date: str) -> bool:
+    account = required_env("CLOUDFLARE_ACCOUNT_ID")
+    database = required_env("CLOUDFLARE_D1_DATABASE_ID")
+    token = required_env("CLOUDFLARE_D1_TOKEN")
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}/query"
+    body = json.dumps({"sql": "SELECT 1 AS found FROM cloud_salad_monitor_daily WHERE date=?", "params": [date]}).encode()
+    request = Request(url, data=body, headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        "Accept": "application/json", "User-Agent": "rental-signal-collector/1.0",
+    })
+    with urlopen(request, timeout=30) as response:
+        result = json.load(response)
+    if not result.get("success") or not result.get("result") or not result["result"][0].get("success"):
+        raise RuntimeError("D1 could not check the Salad daily sample")
+    return bool(result["result"][0].get("results"))
+
+
 SNAPSHOT_SQL = """
 WITH payload(j) AS (SELECT ?)
 INSERT INTO cloud_snapshots
@@ -148,13 +165,11 @@ ON CONFLICT(slot_at) DO UPDATE SET
  success=excluded.success, errors=excluded.errors
 """
 
-SALAD_SQL = """
+SALAD_MONITOR_SQL = """
 WITH payload(j) AS (SELECT ?)
-INSERT INTO cloud_salad(updated_at,captured_at,data_json)
-SELECT json_extract(j,'$.updated_at'), json_extract(j,'$.captured_at'),
- json_extract(j,'$.data_json') FROM payload WHERE 1
-ON CONFLICT(updated_at) DO UPDATE SET
- captured_at=excluded.captured_at, data_json=excluded.data_json
+INSERT OR IGNORE INTO cloud_salad_monitor_daily(date,captured_at,data_json)
+SELECT json_extract(j,'$.date'), json_extract(j,'$.captured_at'),
+ json_extract(j,'$.data_json') FROM payload
 """
 
 
@@ -185,9 +200,14 @@ def day_bounds(slot: str) -> list[str]:
 def collect() -> None:
     slot = capture_slot()
     started_at = monitor.utc_now()
+    try:
+        fetch_salad = not salad_sample_exists(started_at[:10])
+    except (RuntimeError, HTTPError, URLError, TimeoutError) as exc:
+        print(f"Salad daily lookup failed; retrying the source: {type(exc).__name__}", file=sys.stderr)
+        fetch_salad = True
     with tempfile.TemporaryDirectory(prefix="rental-signal-") as directory:
         monitor.DB_PATH = Path(directory) / "capture.sqlite3"
-        outcome = monitor.collect_once()
+        outcome = monitor.collect_once(fetch_salad=fetch_salad)
         statements: list[dict] = []
         with closing(monitor.connect()) as conn:
             summary = monitor.latest_summary(conn)
@@ -217,11 +237,11 @@ def collect() -> None:
                 statements.append({"sql": DAILY_MODEL_SQL, "params": day_bounds(slot)})
                 snapshot_cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).isoformat(timespec="seconds").replace("+00:00", "Z")
                 statements.append({"sql": "DELETE FROM cloud_snapshots WHERE slot_at < ?", "params": [snapshot_cutoff]})
-            salad = summary["salad"]
-            if salad:
-                statements.append(d1_payload(SALAD_SQL, {
-                    "updated_at": salad["updated_at"], "captured_at": started_at,
-                    "data_json": json.dumps(salad, separators=(",", ":")),
+            salad_monitor = summary["salad_monitor"]
+            if salad_monitor:
+                statements.append(d1_payload(SALAD_MONITOR_SQL, {
+                    "date": salad_monitor["date"], "captured_at": salad_monitor["captured_at"],
+                    "data_json": json.dumps(salad_monitor["by_model"], separators=(",", ":")),
                 }))
         statements.append(d1_payload(RUN_SQL, {
             "slot_at": slot, "started_at": started_at,

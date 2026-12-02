@@ -25,7 +25,7 @@ DB_PATH = ROOT / "data" / "monitor.sqlite3"
 INTERVAL_SECONDS = 15 * 60
 MARKET_URL = "https://clore.ai/webapi/marketplace/servers"
 ACTIVE_URL = "https://api.clore.ai/v1/gpu_mean_prices"
-SALAD_URL = "https://cdn.salad.com/site-data/earning-rates.json"
+SALAD_URL = "https://app-api.salad.com/api/v2/demand-monitor/gpu"
 GPU_NAME = "RTX 5070 Ti"
 ACTIVE_GPU_NAME = "NVIDIA GeForce RTX 5070 Ti"
 DESKTOP_RTX = re.compile(r"^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$")
@@ -43,6 +43,37 @@ def fetch_json(url: str) -> dict:
     if not isinstance(payload, dict):
         raise ValueError(f"Expected JSON object from {url}")
     return payload
+
+
+def fetch_salad_monitor() -> dict:
+    request = Request(SALAD_URL, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    with urlopen(request, timeout=25) as response:
+        payload = json.load(response)
+    if not isinstance(payload, list):
+        raise ValueError("Expected GPU list from Salad Network Monitor")
+    by_model = {}
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        display = item.get("displayName")
+        model = display.removeprefix("NVIDIA ").strip() if isinstance(display, str) else ""
+        rates = item.get("earningRates")
+        if not DESKTOP_RTX.fullmatch(model) or not isinstance(rates, dict):
+            continue
+        mean = rates.get("avgEarningRate")
+        if not isinstance(mean, (int, float)) or isinstance(mean, bool):
+            continue
+        by_model[model] = {
+            "mean": mean,
+            "top25_mean": rates.get("top25PctEarningRate"),
+            "min": rates.get("minEarningRate"),
+            "max": rates.get("maxEarningRate"),
+            "demand_tier": item.get("demandTierName"),
+            "variant_names": item.get("variantNames") or [],
+        }
+    if not by_model:
+        raise ValueError("Salad Network Monitor returned no eligible desktop RTX models")
+    return by_model
 
 
 def connect() -> sqlite3.Connection:
@@ -85,6 +116,9 @@ def connect() -> sqlite3.Connection:
             updated_at TEXT PRIMARY KEY, captured_at TEXT NOT NULL,
             window_from TEXT, window_to TEXT, mean REAL, p25 REAL,
             p75 REAL, p99 REAL, work INTEGER, raw_gzip BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS salad_monitor_daily (
+            date TEXT PRIMARY KEY, captured_at TEXT NOT NULL, data_json TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS prl_observations (
             id INTEGER PRIMARY KEY, observed_at TEXT NOT NULL,
@@ -220,19 +254,26 @@ def model_stats(all_servers: list[dict], active: dict | None) -> dict:
     return result
 
 
-def collect_once() -> dict:
+def collect_once(fetch_salad: bool | None = None) -> dict:
     started_at = utc_now()
     errors = []
-    market = active = salad = None
-    for label, url in (("Clore marketplace", MARKET_URL), ("Clore active prices", ACTIVE_URL), ("Salad earnings", SALAD_URL)):
+    market = active = None
+    if fetch_salad is None:
+        with closing(connect()) as conn:
+            fetch_salad = conn.execute("SELECT 1 FROM salad_monitor_daily WHERE date=?", (started_at[:10],)).fetchone() is None
+    salad_monitor = None
+    if fetch_salad:
+        try:
+            salad_monitor = fetch_salad_monitor()
+        except Exception as exc:
+            errors.append(f"Salad Network Monitor: {type(exc).__name__}: {exc}")
+    for label, url in (("Clore marketplace", MARKET_URL), ("Clore active prices", ACTIVE_URL)):
         try:
             data = fetch_json(url)
             if label == "Clore marketplace":
                 market = data
             elif label == "Clore active prices":
                 active = data
-            else:
-                salad = data
         except Exception as exc:
             errors.append(f"{label}: {type(exc).__name__}: {exc}")
 
@@ -294,21 +335,12 @@ def collect_once() -> dict:
                  on_demand.get("orders"), on_demand.get("gpus"), spot.get("mean"),
                  spot.get("median"), spot.get("orders"), spot.get("gpus")),
             )
-        if salad:
-            updated_at = salad.get("updatedAt")
-            gpu = next((item for item in salad.get("classes", []) if item.get("id") == "rtx-5070-ti"), None)
-            if updated_at:
-                gpu = gpu or {}
-                window = salad.get("window") or {}
-                conn.execute(
-                    """INSERT OR IGNORE INTO salad_rates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (updated_at, utc_now(), window.get("from"), window.get("to"),
-                     gpu.get("mean"), gpu.get("p25"), gpu.get("p75"), gpu.get("p99"),
-                     gpu.get("work"), gzip.compress(json.dumps(salad, separators=(",", ":")).encode())),
-                )
-                salad_saved = True
-            else:
-                errors.append("Salad earnings: updatedAt missing")
+        if salad_monitor:
+            conn.execute(
+                "INSERT OR IGNORE INTO salad_monitor_daily(date,captured_at,data_json) VALUES (?,?,?)",
+                (started_at[:10], utc_now(), json.dumps(salad_monitor, separators=(",", ":"))),
+            )
+            salad_saved = True
         conn.execute(
             "UPDATE collection_runs SET finished_at=?, success=?, errors=? WHERE id=?",
             (utc_now(), int(snapshot_id is not None), "\n".join(errors), run_id),
@@ -347,12 +379,16 @@ def salad_models(raw_gzip: bytes) -> dict:
 def latest_summary(conn: sqlite3.Connection) -> dict:
     snap = conn.execute("SELECT id, captured_at, server_count, gpu_count, rented_gpu_count, model_stats_json FROM clore_snapshots ORDER BY id DESC LIMIT 1").fetchone()
     salad = conn.execute("SELECT updated_at, window_from, window_to, mean, p25, p75, p99, work, raw_gzip FROM salad_rates ORDER BY updated_at DESC LIMIT 1").fetchone()
+    salad_monitor = conn.execute("SELECT date,captured_at,data_json FROM salad_monitor_daily ORDER BY date DESC LIMIT 1").fetchone()
     run = conn.execute("SELECT started_at, finished_at, success, errors FROM collection_runs ORDER BY id DESC LIMIT 1").fetchone()
     count = conn.execute("SELECT COUNT(*) FROM clore_snapshots").fetchone()[0]
     salad_data = {key: salad[key] for key in ("updated_at", "window_from", "window_to", "mean", "p25", "p75", "p99", "work")} if salad else None
     if salad_data:
         salad_data["by_model"] = salad_models(salad["raw_gzip"])
-    result = {"latest": None, "salad": salad_data, "last_run": dict(run) if run else None, "snapshot_count": count}
+    result = {"latest": None, "salad": salad_data,
+              "salad_monitor": {"date": salad_monitor["date"], "captured_at": salad_monitor["captured_at"],
+                                "by_model": json.loads(salad_monitor["data_json"])} if salad_monitor else None,
+              "last_run": dict(run) if run else None, "snapshot_count": count}
     if snap:
         rows = conn.execute("SELECT * FROM clore_servers WHERE snapshot_id=?", (snap["id"],)).fetchall()
         rows = [r for r in rows if r["model"] == GPU_NAME]
@@ -372,6 +408,20 @@ def latest_summary(conn: sqlite3.Connection) -> dict:
             "model_stats": json.loads(snap["model_stats_json"]),
         }
     return result
+
+
+def salad_monitor_history(conn: sqlite3.Connection, days: int, model: str) -> list[dict]:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    rows = conn.execute(
+        "SELECT date,captured_at,data_json FROM salad_monitor_daily WHERE date>=? ORDER BY date",
+        (cutoff,),
+    ).fetchall()
+    points = []
+    for row in rows:
+        rates = json.loads(row["data_json"]).get(model, {})
+        points.append({"date": row["date"], "captured_at": row["captured_at"],
+                       "mean": rates.get("mean"), "top25_mean": rates.get("top25_mean")})
+    return points
 
 
 def history(conn: sqlite3.Connection, days: int) -> list[dict]:
@@ -470,6 +520,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply({"error": "invalid days or model"}, 400)
                     return
                 self.reply({"days": days, "model": model, "points": model_history(conn, days, model)})
+            elif parsed.path == "/api/salad-history":
+                try:
+                    days = min(1825, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
+                    model = parse_qs(parsed.query).get("model", [GPU_NAME])[0]
+                    if not DESKTOP_RTX.fullmatch(model):
+                        raise ValueError("invalid model")
+                except ValueError:
+                    self.reply({"error": "invalid days or model"}, 400)
+                    return
+                self.reply({"days": days, "model": model, "points": salad_monitor_history(conn, days, model)})
             elif parsed.path == "/api/servers":
                 snap = conn.execute("SELECT id, captured_at FROM clore_snapshots ORDER BY id DESC LIMIT 1").fetchone()
                 rows = conn.execute("SELECT * FROM clore_servers WHERE snapshot_id=? ORDER BY posted_usd_per_gpu_hour", (snap["id"],)).fetchall() if snap else []
