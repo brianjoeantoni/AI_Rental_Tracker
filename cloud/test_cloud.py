@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import collect
 import import_local
-from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_payload, price_bands
+from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SALAD_SQL, SNAPSHOT_SQL, d1_payload, price_bands
 
 
 class CloudStorageTests(unittest.TestCase):
@@ -70,6 +70,14 @@ class CloudStorageTests(unittest.TestCase):
         bands = price_bands(rows)
         self.assertEqual(bands["18"], {"servers": 2, "gpus": 3, "rented_gpus": 2})
         self.assertEqual(bands["unknown"]["rented_gpus"], 0)
+
+    def test_salad_refreshes_model_classes_for_same_source_timestamp(self) -> None:
+        payload = {"updated_at": "2026-12-02T00:00:00Z", "captured_at": "2026-12-02T00:01:00Z", "data_json": '{"mean":0.1}'}
+        self.conn.execute(SALAD_SQL, d1_payload(SALAD_SQL, payload)["params"])
+        payload["data_json"] = '{"by_model":{"RTX 4090":{"mean":0.2}}}'
+        self.conn.execute(SALAD_SQL, d1_payload(SALAD_SQL, payload)["params"])
+        saved = self.conn.execute("SELECT data_json FROM cloud_salad").fetchone()[0]
+        self.assertIn("RTX 4090", saved)
 
     def test_full_capture_preserves_scheduled_and_actual_times(self) -> None:
         slot = collect.monitor.utc_now()

@@ -153,7 +153,8 @@ WITH payload(j) AS (SELECT ?)
 INSERT INTO cloud_salad(updated_at,captured_at,data_json)
 SELECT json_extract(j,'$.updated_at'), json_extract(j,'$.captured_at'),
  json_extract(j,'$.data_json') FROM payload WHERE 1
-ON CONFLICT(updated_at) DO NOTHING
+ON CONFLICT(updated_at) DO UPDATE SET
+ captured_at=excluded.captured_at, data_json=excluded.data_json
 """
 
 
