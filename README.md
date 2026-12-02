@@ -1,6 +1,6 @@
 # Rental Signal
 
-Local research dashboard for **RTX 5070 Ti** rental supply, prices, and sampled occupancy on Clore, with Salad's published earnings feed for comparison. The interface uses React, TypeScript, Tailwind CSS, and shadcn/ui. The collector and API use Python's standard library and SQLite.
+Research dashboard for desktop GeForce **RTX 30, 40, and 50 series** rental supply, prices, and sampled occupancy on Clore, with Salad's published earnings feed for comparison. The interface uses React, TypeScript, Tailwind CSS, and shadcn/ui. The collector and local API use Python's standard library and SQLite.
 
 ## Free cloud recorder
 
@@ -9,7 +9,7 @@ The free cloud path reuses the pattern in `BTC-Futures`: a small Cloudflare Cron
 The dashboard and D1 database are live at <https://rental-signal.pages.dev/>. The Cloudflare Cron Worker is deployed with a repository-scoped dispatch token. Its first automatic GitHub Actions run completed successfully on December 2, 2026 at 07:47 UTC and wrote a fresh D1 snapshot. The cloud recorder does not require this computer to stay on; the separate local scheduled task continues recording locally when it is on.
 
 1. Source is published at <https://github.com/brianjoeantoni/AI_Rental_Tracker>. Do not commit `data/`, `.wrangler/`, or any secrets. Public repositories have free standard GitHub-hosted Actions runners; private repositories have limited included usage.
-2. The Cloudflare D1 database `rental-signal` has been created, `cloud/schema.sql` applied, and `cloud/migrations/0002_model_history.sql` applied to the live database. For a new environment, sign in with `npx wrangler login`, create the database with `npx wrangler d1 create rental-signal`, copy its ID into `wrangler.jsonc`, and apply `cloud/schema.sql`. The migration file is only for databases created before model history was added.
+2. The Cloudflare D1 database `rental-signal` has been created and `cloud/schema.sql` applied. Existing installations also require `cloud/migrations/0002_model_history.sql` and `cloud/migrations/0003_median_model_cohorts.sql` in order. For a new environment, sign in with `npx wrangler login`, create the database with `npx wrangler d1 create rental-signal`, copy its ID into `wrangler.jsonc`, and apply `cloud/schema.sql`.
 3. Create a fine-grained Cloudflare API token with D1 Read and D1 Write permissions for this database. Add `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, and `CLOUDFLARE_D1_TOKEN` as GitHub Actions repository secrets. Never put their values in the repository or in `VITE_` variables.
 4. The Pages project is deployed by Wrangler direct upload, so pushing source to GitHub does not redeploy the dashboard. After changes, run `npm run build` and `npx wrangler pages deploy dist --project-name rental-signal --branch main`. The checked-in `wrangler.jsonc` binds D1 as `DB`; `.env.production` sets `VITE_CLOUD_MODE=true`. Set an `ADMIN_TOKEN` Pages secret for adding PRL observations through the dashboard.
 5. Edit `cloud/scheduler/wrangler.jsonc` with the GitHub owner, repository, and default branch. Create a fine-grained GitHub token restricted to that repository with **Actions: Read and write**. Deploy the scheduler with `npx wrangler deploy --config cloud/scheduler/wrangler.jsonc`, then store the token as a Cloudflare Worker secret with `npx wrangler secret put GITHUB_DISPATCH_TOKEN --config cloud/scheduler/wrangler.jsonc` (or add a Secret under the Worker's runtime variables and deploy the change).
@@ -19,7 +19,7 @@ The local observations through November 28, 2026 were imported into D1. To impor
 
 The scheduled slots are `:02`, `:17`, `:32`, and `:47` UTC each hour. GitHub Actions still has no guaranteed start time. The collector stores both the scheduled slot and the actual capture timestamp; the dashboard flags stale captures and missing slots. If a workflow fails, review its GitHub Actions log. The scheduler's dispatch errors appear in Cloudflare Worker logs.
 
-**Free-tier retention:** D1 Free currently allows 500 MB per database, 5 GB across the account, and 100,000 rows written per day. Model-level statistics make each capture larger, so this design retains one year of compact 15-minute observations, seven days of normalized server-level rows, and daily price/occupancy/model averages for longer comparison. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size and write counts monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
+**Free-tier retention:** Model-level statistics make each capture larger. The design retains one year of compact 15-minute observations, one day of normalized server-level rows, and daily price/occupancy/model averages for longer comparison. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size and write counts monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
 
 ## Run it in VS Code
 
@@ -53,10 +53,10 @@ You can also capture once with `python backend/monitor.py collect` or the dashbo
 
 ## What is recorded
 
-- **Clore marketplace, every 15 minutes:** pure desktop RTX 5070 Ti server ID, GPU count, free GPU count, posted on-demand USD price per GPU-hour, price currency source, RAM, reliability, network upload/download speed, country, CPU, disk, rating count, source-reported PCIe generation and lane width, and the compressed original JSON for the matching servers.
-- **Other desktop RTX models, every 15 minutes from November 28, 2026:** model-level counts, single GPU posted median, sampled occupancy, active-order mean and order count for RTX 20/30/40/50 series. Mixed GPU servers and laptops are excluded from this comparison. Historic local 5070 Ti snapshots were backfilled; other models cannot be reconstructed from the earlier 5070 Ti-only archive.
+- **Clore marketplace, every 15 minutes:** homogeneous desktop GeForce RTX 30/40/50 server model and ID, GPU count, free GPU count, posted on-demand USD price per GPU-hour, price currency source, RAM, reliability, network upload/download speed, country, CPU, disk, rating count, source-reported PCIe generation and lane width, and the compressed original JSON for matching servers. Datacenter, workstation, laptop, mixed GPU, and RTX 20 series hosts are excluded.
+- **Model statistics:** model-level counts, single GPU posted median, sampled occupancy, median price cohort occupancy, active-order mean and order count. Counts and medians for other RTX models were captured from November 28, 2026; their server-level rows and median occupancy cohorts start with this expansion. Historic local 5070 Ti snapshots were backfilled, but earlier server details for other models cannot be reconstructed.
 - **Clore active orders, every 15 minutes:** source-reported mean and median USD/GPU-hour prices plus GPU and order counts for on-demand and spot rentals.
-- **Salad earnings feed:** the published rolling seven-day RTX 5070 Ti earnings statistics, saved once per source update.
+- **Salad earnings feed:** the published rolling seven-day earnings statistics for supported desktop GeForce RTX classes, saved once per source update. Unsupported classes remain blank.
 - **PRL context:** manually entered mining revenue estimates with a source and note. The app does not infer which GPU rentals are mining.
 
 The database is at `data/monitor.sqlite3`. The dashboard exports all Clore server observations as CSV. The raw source rows are also compressed in SQLite for later audit or reprocessing.
@@ -64,6 +64,8 @@ The database is at `data/monitor.sqlite3`. The dashboard exports all Clore serve
 ## How to interpret the charts
 
 **Snapshot occupancy** is the share of listed GPUs marked rented at one observation time. The daily chart averages those snapshots. It is not a particular host's paid-hours utilization. A server may appear and disappear, and cheap hosts can have different RAM, reliability, and rental terms from expensive ones.
+
+The price split is recalculated from each model's median posted ask among priced single GPU servers at each capture. At or below median and above median are relative cohorts; the median changes over time. Older model snapshots without server-level detail have no cohort history and appear as gaps.
 
 **Clore active-order price** is a source-reported price on running orders, not an audited net host payout. **Clore posted price** is an open or rented server's on-demand quote. **Salad mean earnings** uses Salad's own rolling window and should not be treated as a Clore rental price. The sources do not label AI versus PRL mining workload.
 

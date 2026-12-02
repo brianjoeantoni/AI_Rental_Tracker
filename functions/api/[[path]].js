@@ -42,7 +42,7 @@ export async function onRequest(context) {
       const days = Math.max(1, Math.min(1825, rawDays));
       const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
       const result = await db.prepare(
-        "SELECT date, samples, all_occ AS 'all', budget_occ AS budget, above_occ AS above, active_price FROM cloud_daily WHERE date >= ? ORDER BY date",
+        "SELECT date, samples, occupancy AS 'all', below_median_occupancy AS budget, above_median_occupancy AS above, active_mean AS active_price FROM cloud_model_daily WHERE date >= ? AND model = 'RTX 5070 Ti' ORDER BY date",
       ).bind(cutoff).all();
       return json({ days, points: result.results });
     }
@@ -52,10 +52,10 @@ export async function onRequest(context) {
       if (!Number.isInteger(rawDays)) return json({ error: "days must be an integer" }, 400);
       const days = Math.max(1, Math.min(1825, rawDays));
       const model = url.searchParams.get("model") || "RTX 5070 Ti";
-      if (model.includes("Laptop") || !/^RTX (20|30|40|50)\d{2}( [A-Za-z0-9]+)*$/.test(model)) return json({ error: "invalid model" }, 400);
+      if (!/^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$/.test(model)) return json({ error: "invalid model" }, 400);
       const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
       const result = await db.prepare(
-        "SELECT date, model, samples, single_servers, occupancy, ask_median, active_mean, active_orders FROM cloud_model_daily WHERE date >= ? AND model = ? ORDER BY date",
+        "SELECT date, model, samples, single_servers, occupancy, ask_median, active_mean, active_orders, below_median_occupancy, above_median_occupancy FROM cloud_model_daily WHERE date >= ? AND model = ? ORDER BY date",
       ).bind(cutoff, model).all();
       return json({ days, model, points: result.results });
     }
@@ -66,10 +66,10 @@ export async function onRequest(context) {
       ).first();
       const rows = result ? JSON.parse(result.rows_json) : [];
       if (route === "/api/servers") return json({ captured_at: result?.captured_at ?? null, servers: rows });
-      const columns = ["captured_at", "server_id", "gpu_count", "free_gpus", "posted_usd_per_gpu_hour", "price_source", "ram_gb", "reliability", "country", "net_up_mbps", "net_down_mbps", "cpu", "disk", "cuda_version", "pcie_rev", "pcie_width"];
+      const columns = ["captured_at", "server_id", "model", "gpu_count", "free_gpus", "posted_usd_per_gpu_hour", "price_source", "ram_gb", "reliability", "country", "net_up_mbps", "net_down_mbps", "cpu", "disk", "cuda_version", "pcie_rev", "pcie_width"];
       const lines = [columns.join(","), ...rows.map((row) => columns.map((key) => csvCell(key === "captured_at" ? result.captured_at : row[key])).join(","))];
       return new Response("\uFEFF" + lines.join("\r\n") + "\r\n", {
-        headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="clore_5070ti_latest.csv"', "Cache-Control": "no-store" },
+        headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="clore_desktop_rtx_latest.csv"', "Cache-Control": "no-store" },
       });
     }
 

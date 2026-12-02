@@ -18,8 +18,6 @@ import {
   Wifi,
 } from "lucide-react";
 import {
-  Area,
-  AreaChart,
   CartesianGrid,
   Line,
   LineChart,
@@ -32,7 +30,6 @@ import {
 import {
   api,
   type Cohort,
-  type HistoryPoint,
   type ModelHistoryPoint,
   type PrlObservation,
   type Server,
@@ -100,6 +97,25 @@ const localTime = (value: string | null | undefined) =>
 
 type View = "overview" | "listings" | "fork" | "method";
 type ListingFilter = "single-budget" | "single-all" | "all";
+
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return (sorted[middle] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2;
+}
+
+function serverCohort(rows: Server[]): Cohort {
+  const gpus = rows.reduce((total, row) => total + row.gpu_count, 0);
+  const rented_gpus = rows.reduce((total, row) => total + row.gpu_count - row.free_gpus, 0);
+  return {
+    servers: rows.length,
+    gpus,
+    rented_gpus,
+    fully_rented_servers: rows.filter((row) => row.free_gpus === 0).length,
+    snapshot_occupancy: gpus ? rented_gpus / gpus : null,
+  };
+}
 
 function NavigationButton({
   view,
@@ -238,136 +254,31 @@ function EmptyChart({ message }: { message: string }) {
   );
 }
 
-function OccupancyChart({ points }: { points: HistoryPoint[] }) {
-  const data = points.map((p) => ({
-    ...p,
-    label: p.date.slice(5),
-    budgetPct: p.budget == null ? null : p.budget * 100,
-    abovePct: p.above == null ? null : p.above * 100,
+function MedianOccupancyChart({ points }: { points: ModelHistoryPoint[] }) {
+  if (points.length < 2) return <EmptyChart message="Median price cohort history starts with the expanded model capture." />;
+  const data = points.map((point) => ({
+    ...point,
+    belowPct: point.below_median_occupancy == null ? null : point.below_median_occupancy * 100,
+    abovePct: point.above_median_occupancy == null ? null : point.above_median_occupancy * 100,
   }));
-  if (data.length < 2)
-    return (
-      <EmptyChart message="At least two days of snapshots are needed for a useful time-series chart." />
-    );
-  return (
-    <div className="h-[260px] w-full">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart
-          data={data}
-          margin={{ top: 10, right: 10, left: -18, bottom: 0 }}
-        >
-          <defs>
-            <linearGradient id="budgetFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.3} />
-              <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid
-            stroke="var(--border)"
-            strokeDasharray="4 5"
-            vertical={false}
-          />
-          <XAxis
-            dataKey="label"
-            tickLine={false}
-            axisLine={false}
-            tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-            minTickGap={22}
-          />
-          <YAxis
-            domain={[0, 100]}
-            tickLine={false}
-            axisLine={false}
-            tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-            tickFormatter={(n: number) => `${n}%`}
-          />
-          <ChartTooltip
-            contentStyle={{
-              background: "var(--popover)",
-              border: "1px solid var(--border)",
-              borderRadius: 10,
-              color: "var(--popover-foreground)",
-            }}
-            formatter={(v, name) => [
-              `${Number(v).toFixed(1)}%`,
-              name === "budgetPct" ? "≤ $0.18" : "> $0.18",
-            ]}
-          />
-          <Area
-            type="monotone"
-            dataKey="budgetPct"
-            stroke="var(--chart-1)"
-            strokeWidth={2.5}
-            fill="url(#budgetFill)"
-            connectNulls
-          />
-          <Area
-            type="monotone"
-            dataKey="abovePct"
-            stroke="var(--muted-foreground)"
-            strokeWidth={2}
-            fill="transparent"
-            strokeDasharray="5 5"
-            connectNulls
-          />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-function PriceChart({ points }: { points: HistoryPoint[] }) {
-  if (points.length < 2)
-    return (
-      <EmptyChart message="Active-order price history starts with the first recorded snapshot." />
-    );
-  return (
-    <div className="h-[260px] w-full">
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart
-          data={points.map((p) => ({ ...p, label: p.date.slice(5) }))}
-          margin={{ top: 10, right: 10, left: -18, bottom: 0 }}
-        >
-          <CartesianGrid
-            stroke="var(--border)"
-            strokeDasharray="4 5"
-            vertical={false}
-          />
-          <XAxis
-            dataKey="label"
-            tickLine={false}
-            axisLine={false}
-            tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-            minTickGap={22}
-          />
-          <YAxis
-            domain={["auto", "auto"]}
-            tickLine={false}
-            axisLine={false}
-            tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-            tickFormatter={(n: number) => `$${n.toFixed(2)}`}
-          />
-          <ChartTooltip
-            contentStyle={{
-              background: "var(--popover)",
-              border: "1px solid var(--border)",
-              borderRadius: 10,
-              color: "var(--popover-foreground)",
-            }}
-            formatter={(v) => [money(Number(v), 4), "Active on-demand mean"]}
-          />
-          <Line
-            type="monotone"
-            dataKey="active_price"
-            stroke="var(--chart-2)"
-            strokeWidth={2.5}
-            dot={false}
-            connectNulls
-          />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  );
+  if (data.every((point) => point.belowPct == null && point.abovePct == null)) {
+    return <EmptyChart message="Earlier snapshots did not retain model-level price cohorts. New captures will populate this chart." />;
+  }
+  return <div className="h-[260px] w-full">
+    <ResponsiveContainer width="100%" height="100%">
+      <LineChart data={data} margin={{ top: 10, right: 10, left: -18, bottom: 0 }}>
+        <CartesianGrid stroke="var(--border)" strokeDasharray="4 5" vertical={false} />
+        <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={22} />
+        <YAxis domain={[0, 100]} tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(n: number) => `${n}%`} />
+        <ChartTooltip
+          contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }}
+          formatter={(value, name) => [`${Number(value).toFixed(1)}%`, name === "belowPct" ? "At/below that snapshot's median ask" : "Above that snapshot's median ask"]}
+        />
+        <Line type="monotone" dataKey="belowPct" stroke="var(--chart-1)" strokeWidth={2.5} dot={false} connectNulls={false} />
+        <Line type="monotone" dataKey="abovePct" stroke="var(--chart-3)" strokeWidth={2} dot={false} connectNulls={false} />
+      </LineChart>
+    </ResponsiveContainer>
+  </div>;
 }
 
 function ForkPriceChart({
@@ -547,9 +458,10 @@ function SourceLink({
 
 function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [history, setHistory] = useState<HistoryPoint[]>([]);
   const [modelHistory, setModelHistory] = useState<ModelHistoryPoint[]>([]);
-  const [selectedModel, setSelectedModel] = useState("RTX 4090");
+  const [selectedModel, setSelectedModel] = useState(
+    () => window.localStorage.getItem("rental-signal:model") ?? "RTX 5070 Ti",
+  );
   const [forkDate, setForkDate] = useState(
     () => window.localStorage.getItem("rental-signal:fork-date") ?? "",
   );
@@ -574,15 +486,13 @@ function App() {
 
   const load = useCallback(async () => {
     try {
-      const [s, h, mh, m, p] = await Promise.all([
+      const [s, mh, m, p] = await Promise.all([
         api.summary(),
-        api.history(period),
         api.modelHistory(period, selectedModel),
         api.servers(),
         api.prl(),
       ]);
       setSummary(s);
-      setHistory(h.points);
       setModelHistory(mh.points);
       setServers(m.servers);
       setPrl(p.observations);
@@ -610,6 +520,10 @@ function App() {
     window.localStorage.setItem("rental-signal:fork-date", forkDate);
     window.localStorage.setItem("rental-signal:fork-source", forkSource);
   }, [forkDate, forkSource]);
+
+  useEffect(() => {
+    window.localStorage.setItem("rental-signal:model", selectedModel);
+  }, [selectedModel]);
 
   const collectNow = async () => {
     setCollecting(true);
@@ -649,23 +563,44 @@ function App() {
     }
   };
 
-  const visibleServers = useMemo(() => {
-    const rows = servers.filter((s) => s.posted_usd_per_gpu_hour != null);
+  const latest = summary?.latest;
+  const modelOptions = Object.keys(latest?.model_stats ?? {}).filter(
+    (model) => /^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$/.test(model),
+  );
+  const modelStats = latest?.model_stats?.[selectedModel];
+  const selectedServers = servers.filter(
+    (server) => (server.model ?? "RTX 5070 Ti") === selectedModel,
+  );
+  const pricedSingle = selectedServers.filter(
+    (server) => server.gpu_count === 1 && server.posted_usd_per_gpu_hour != null,
+  );
+  const medianAsk = median(pricedSingle.map((server) => server.posted_usd_per_gpu_hour!));
+  const belowMedian = serverCohort(pricedSingle.filter(
+    (server) => medianAsk != null && server.posted_usd_per_gpu_hour! <= medianAsk,
+  ));
+  const aboveMedian = serverCohort(pricedSingle.filter(
+    (server) => medianAsk != null && server.posted_usd_per_gpu_hour! > medianAsk,
+  ));
+  const singleCohort = serverCohort(selectedServers.filter((server) => server.gpu_count === 1));
+  const selectedSalad = summary?.salad?.by_model?.[selectedModel];
+
+  const visibleServers = (() => {
+    const rows = selectedServers.filter((s) => s.posted_usd_per_gpu_hour != null);
     if (listingFilter === "single-budget")
       return rows.filter(
-        (s) => s.gpu_count === 1 && (s.posted_usd_per_gpu_hour ?? 99) <= 0.18,
+        (s) => s.gpu_count === 1 && medianAsk != null && s.posted_usd_per_gpu_hour! <= medianAsk,
       );
     if (listingFilter === "single-all")
       return rows.filter((s) => s.gpu_count === 1);
     return rows;
-  }, [listingFilter, servers]);
+  })();
 
-  const pcieGroups = useMemo(() => {
+  const pcieGroups = (() => {
     const groups = new Map<
       number,
       { count: number; rented: number; asks: number[] }
     >();
-    for (const server of servers) {
+    for (const server of selectedServers) {
       if (server.gpu_count !== 1 || server.pcie_width == null) continue;
       const group = groups.get(server.pcie_width) ?? {
         count: 0,
@@ -692,12 +627,7 @@ function App() {
             : null,
         };
       });
-  }, [servers]);
-
-  const latest = summary?.latest;
-  const modelOptions = Object.keys(latest?.model_stats ?? {}).filter(
-    (model) => /^RTX (20|30|40|50)/.test(model) && !model.includes("Laptop"),
-  );
+  })();
   const forkComparison = useMemo(() => {
     if (!forkDate) return null;
     const event = Date.parse(`${forkDate}T00:00:00Z`);
@@ -800,7 +730,7 @@ function App() {
             </div>
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {CLOUD_MODE
-                ? "The cloud collector targets 15-minute slots. Cloudflare D1 keeps one year of snapshots, longer daily trends, and seven days of server details."
+                ? "The cloud collector targets 15-minute slots. Cloudflare D1 keeps one year of snapshots, longer daily trends, and one day of server details."
                 : "Snapshots are stored in SQLite on this computer. Keep the collector running or install the scheduled task."}
             </p>
           </div>
@@ -815,7 +745,7 @@ function App() {
             <span className="text-muted-foreground">Research</span>
             <span className="text-muted-foreground">/</span>
             <span className="font-medium text-foreground">
-              RTX 5070 Ti monitor
+              {selectedModel} monitor
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -843,10 +773,10 @@ function App() {
                 intelligence
               </div>
               <h1 className="text-3xl font-semibold tracking-tight text-foreground md:text-[38px]">
-                RTX 5070 Ti market monitor
+                Desktop RTX market monitor
               </h1>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-                Track budget occupancy, active rental prices, and Salad earnings
+                Track selected-model occupancy, active rental prices, and Salad earnings
                 over time. Numbers are observations, not guaranteed host
                 returns.
               </p>
@@ -874,6 +804,22 @@ function App() {
                 </Button>
               )}
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
+            <Label htmlFor="market-model" className="text-sm font-medium text-foreground">GPU model</Label>
+            <select
+              id="market-model"
+              value={selectedModel}
+              onChange={(event) => setSelectedModel(event.target.value)}
+              className="min-w-44 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+            >
+              {!modelOptions.includes(selectedModel) && <option value={selectedModel}>{selectedModel}</option>}
+              {modelOptions.map((model) => <option key={model} value={model}>{model}</option>)}
+            </select>
+            <span className="text-xs text-muted-foreground">
+              {modelOptions.length} eligible models in the latest Clore snapshot · desktop GeForce RTX 30 series and newer
+            </span>
           </div>
 
           {error && (
@@ -904,11 +850,11 @@ function App() {
               <>
                 <StatCard
                   icon={Activity}
-                  label="Budget single GPU occupancy"
-                  value={percent(latest?.single_budget.snapshot_occupancy)}
+                  label="At/below median ask occupancy"
+                  value={percent(medianAsk == null ? null : belowMedian.snapshot_occupancy)}
                   detail={
-                    latest
-                      ? `${latest.single_budget.rented_gpus} of ${latest.single_budget.gpus} GPUs rented · ≤ $0.18 ask`
+                    medianAsk != null
+                      ? `${belowMedian.rented_gpus} of ${belowMedian.gpus} GPUs rented · median ${money(medianAsk, 4)}/hr`
                       : "Awaiting first snapshot"
                   }
                   accent="bg-success/10 text-success"
@@ -916,10 +862,10 @@ function App() {
                 <StatCard
                   icon={HardDrive}
                   label="All single GPU occupancy"
-                  value={percent(latest?.single.snapshot_occupancy)}
+                  value={percent(singleCohort.snapshot_occupancy)}
                   detail={
-                    latest
-                      ? `${latest.single.rented_gpus} of ${latest.single.gpus} GPUs rented at this instant`
+                    selectedServers.length
+                      ? `${singleCohort.rented_gpus} of ${singleCohort.gpus} GPUs rented at this instant`
                       : "Awaiting first snapshot"
                   }
                   accent="bg-info/10 text-info"
@@ -927,18 +873,18 @@ function App() {
                 <StatCard
                   icon={Coins}
                   label="Clore active order price"
-                  value={money(latest?.active_prices?.on_demand_mean, 4)}
-                  detail={`${latest?.active_prices?.on_demand_orders ?? "—"} active on-demand orders · USD / GPU-hour`}
+                  value={money(modelStats?.active_mean, 4)}
+                  detail={`${modelStats?.active_orders ?? "—"} active on-demand orders · USD / GPU-hour`}
                   accent="bg-warning/10 text-warning"
                 />
                 <StatCard
                   icon={TrendingUp}
                   label="Salad 7-day mean earnings"
-                  value={money(summary?.salad?.mean, 4)}
+                  value={money(selectedSalad?.mean, 4)}
                   detail={
-                    summary?.salad
+                    selectedSalad && summary?.salad
                       ? `${summary.salad.window_from} to ${summary.salad.window_to} · published hourly mean`
-                      : "Awaiting Salad feed"
+                      : "No published Salad class for this model"
                   }
                   accent="bg-purple/10 text-purple"
                 />
@@ -987,15 +933,15 @@ function App() {
                   </CardHeader>
                   <CardContent className="space-y-7 pt-2">
                     <CohortBar
-                      title="Budget listings"
-                      subtitle="Posted at $0.18/GPU-hour or less"
-                      cohort={latest?.single_budget}
+                      title="At or below median ask"
+                      subtitle={medianAsk == null ? "No priced single GPU listings" : `Posted at ${money(medianAsk, 4)}/GPU-hour or less`}
+                      cohort={medianAsk == null ? undefined : belowMedian}
                       color="bg-success"
                     />
                     <CohortBar
                       title="Higher priced listings"
-                      subtitle="Posted above $0.18/GPU-hour"
-                      cohort={latest?.single_above_budget}
+                      subtitle={medianAsk == null ? "No priced single GPU listings" : `Posted above ${money(medianAsk, 4)}/GPU-hour`}
+                      cohort={medianAsk == null ? undefined : aboveMedian}
                       color="bg-muted-foreground"
                     />
                     <div className="rounded-lg border border-border bg-muted px-3 py-2.5 text-xs leading-5 text-muted-foreground">
@@ -1100,31 +1046,26 @@ function App() {
                     </CardTitle>
                     <CardDescription className="flex items-center gap-4 text-xs">
                       <span className="flex items-center gap-1.5 text-success">
-                        <span className="size-2 rounded-full bg-success" /> ≤
-                        $0.18
+                        <span className="size-2 rounded-full bg-success" /> At/below each snapshot’s median
                       </span>
                       <span className="flex items-center gap-1.5 text-muted-foreground">
-                        <span className="size-2 rounded-full bg-muted-foreground" />{" "}
-                        &gt; $0.18
+                        <span className="size-2 rounded-full bg-muted-foreground" /> Above median
                       </span>
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <OccupancyChart points={history} />
+                    <MedianOccupancyChart points={modelHistory} />
                   </CardContent>
                 </Card>
                 <Card className="border-border bg-card shadow-none">
                   <CardHeader>
-                    <CardTitle className="text-base text-foreground">
-                      Clore active on-demand price
-                    </CardTitle>
+                    <CardTitle className="text-base text-foreground">Clore prices · {selectedModel}</CardTitle>
                     <CardDescription className="text-xs text-muted-foreground">
-                      Daily mean of source-reported active-order means ·
-                      USD/GPU-hour
+                      Active-order mean and median single GPU posted ask · USD/GPU-hour
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <PriceChart points={history} />
+                    <ForkPriceChart points={modelHistory} forkDate="" />
                   </CardContent>
                 </Card>
               </div>
@@ -1140,7 +1081,7 @@ function App() {
                       <div className="mb-2 flex items-center gap-2 font-medium text-success">
                         <Wifi className="size-4" /> Market clearing
                       </div>
-                      Watch whether low-priced listings stay occupied as prices
+                      Watch whether listings below each snapshot’s median ask stay occupied as prices
                       and supply change.
                     </div>
                     <div className="rounded-lg bg-muted p-4">
@@ -1190,14 +1131,14 @@ function App() {
                     Marketplace listings
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Latest pure desktop RTX 5070 Ti servers · sorted by posted
+                    Latest pure desktop {selectedModel} servers · sorted by posted
                     price
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1 rounded-lg border border-border bg-muted p-1">
                   {(
                     [
-                      ["single-budget", "Single ≤ $0.18"],
+                      ["single-budget", `Single ≤ median (${money(medianAsk, 4)})`],
                       ["single-all", "All single GPU"],
                       ["all", "All servers"],
                     ] as const
@@ -1258,7 +1199,7 @@ function App() {
                               #{server.server_id}
                             </TableCell>
                             <TableCell className="text-foreground">
-                              {server.gpu_count}× 5070 Ti
+                              {server.gpu_count}× {server.model ?? "5070 Ti"}
                             </TableCell>
                             <TableCell className="font-semibold text-foreground tabular-nums">
                               {money(server.posted_usd_per_gpu_hour, 4)}
@@ -1322,7 +1263,7 @@ function App() {
                     PCIe lane breakdown
                   </CardTitle>
                   <CardDescription className="text-xs text-muted-foreground">
-                    Current single GPU 5070 Ti listings · grouped by
+                    Current single GPU {selectedModel} listings · grouped by
                     source-reported lane width
                   </CardDescription>
                 </CardHeader>
@@ -1608,10 +1549,18 @@ function App() {
                     <p>
                       Every 15 minutes, the collector requests Clore’s public
                       marketplace feed and records free GPUs, posted price, RAM,
-                      reliability, and country for desktop RTX 5070 Ti servers.
+                      reliability, and country for homogeneous desktop GeForce
+                      RTX 30, 40, and 50 series servers. Workstation, datacenter,
+                      laptop, and mixed GPU hosts are excluded.
                       {CLOUD_MODE
-                        ? " Cloud history keeps one year of compact 15-minute observations, longer daily trends, and seven days of server-level rows."
+                        ? " Cloud history keeps one year of compact 15-minute observations, longer daily trends, and one day of server-level rows."
                         : " The local database also keeps compressed original source rows."}
+                    </p>
+                    <p>
+                      The price split uses the median posted ask among priced
+                      single GPU listings of the selected model in the current
+                      snapshot. It is recalculated as the market changes. An
+                      asking price is not a realized host payout.
                     </p>
                     <p>
                       Occupancy is a sampled fraction of listed GPUs currently
@@ -1633,14 +1582,15 @@ function App() {
                   </CardHeader>
                   <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                     <p>
-                      Clore’s active-order endpoint reports current RTX 5070 Ti
+                      Clore’s active-order endpoint reports current model-level
                       order-price statistics. This is closer to a transacted
                       price than an open listing, but it is not a net host
                       payout.
                     </p>
                     <p>
-                      Salad’s feed gives a rolling seven-day mean for 5070 Ti
-                      providers. It is a different measure from Clore’s active
+                      Salad’s feed gives a rolling seven-day mean for supported
+                      GPU classes. Models without a published class show no value.
+                      It is a different measure from Clore’s active
                       rental price, so the dashboard does not combine them.
                     </p>
                     <div className="flex flex-wrap gap-x-5 gap-y-1">

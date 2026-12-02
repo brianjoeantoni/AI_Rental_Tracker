@@ -28,7 +28,7 @@ ACTIVE_URL = "https://api.clore.ai/v1/gpu_mean_prices"
 SALAD_URL = "https://cdn.salad.com/site-data/earning-rates.json"
 GPU_NAME = "RTX 5070 Ti"
 ACTIVE_GPU_NAME = "NVIDIA GeForce RTX 5070 Ti"
-DESKTOP_RTX = re.compile(r"^RTX (?:20|30|40|50)\d{2}(?: [A-Za-z0-9]+)*$")
+DESKTOP_RTX = re.compile(r"^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$")
 USER_AGENT = "Mozilla/5.0 (compatible; AIRentalTracker/0.1; local research)"
 
 
@@ -66,7 +66,7 @@ def connect() -> sqlite3.Connection:
         CREATE INDEX IF NOT EXISTS idx_clore_snapshots_time ON clore_snapshots(captured_at);
         CREATE TABLE IF NOT EXISTS clore_servers (
             snapshot_id INTEGER NOT NULL REFERENCES clore_snapshots(id),
-            server_id INTEGER NOT NULL, gpu_count INTEGER NOT NULL,
+            server_id INTEGER NOT NULL, model TEXT NOT NULL DEFAULT 'RTX 5070 Ti', gpu_count INTEGER NOT NULL,
             free_gpus INTEGER NOT NULL, posted_usd_per_gpu_hour REAL,
             price_source TEXT, ram_gb REAL, reliability REAL,
             country TEXT, rating_count INTEGER, max_rental_hours REAL,
@@ -99,6 +99,7 @@ def connect() -> sqlite3.Connection:
         ("net_up_mbps", "REAL"), ("net_down_mbps", "REAL"),
         ("cpu", "TEXT"), ("disk", "TEXT"), ("cuda_version", "TEXT"),
         ("pcie_rev", "INTEGER"), ("pcie_width", "INTEGER"),
+        ("model", "TEXT NOT NULL DEFAULT 'RTX 5070 Ti'"),
     ):
         if name not in existing:
             conn.execute(f"ALTER TABLE clore_servers ADD COLUMN {name} {data_type}")
@@ -158,6 +159,7 @@ def normalize_server(server: dict, model: str = GPU_NAME) -> dict | None:
     rating = server.get("rating") or {}
     return {
         "server_id": int(server["id"]),
+        "model": model,
         "gpu_count": gpu_count,
         "free_gpus": free_gpus,
         "posted_usd_per_gpu_hour": round(price_day / 24 / gpu_count, 6) if price_day else None,
@@ -178,14 +180,14 @@ def normalize_server(server: dict, model: str = GPU_NAME) -> dict | None:
 
 
 def model_stats(all_servers: list[dict], active: dict | None) -> dict:
-    """Fixed-model RTX desktop snapshots for a pre/post PRL fork comparison."""
+    """Per-model desktop GeForce RTX 30 series and newer statistics."""
     by_model: dict[str, list[dict]] = {}
     for server in all_servers:
         names = server.get("gpu_array") or []
         if not names or len(set(names)) != 1:
             continue
         model = names[0]
-        if not isinstance(model, str) or "Laptop" in model or not DESKTOP_RTX.fullmatch(model):
+        if not isinstance(model, str) or not DESKTOP_RTX.fullmatch(model):
             continue
         row = normalize_server(server, model)
         if row:
@@ -195,6 +197,9 @@ def model_stats(all_servers: list[dict], active: dict | None) -> dict:
     for model, rows in sorted(by_model.items()):
         single = [row for row in rows if row["gpu_count"] == 1]
         asks = [row["posted_usd_per_gpu_hour"] for row in single if row["posted_usd_per_gpu_hour"] is not None]
+        median_ask = statistics.median(asks) if asks else None
+        below = [row for row in single if median_ask is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] <= median_ask]
+        above = [row for row in single if median_ask is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] > median_ask]
         active_order = (prices.get(f"NVIDIA GeForce {model}") or {}).get("on_demand") or {}
         result[model] = {
             "servers": len(rows),
@@ -202,7 +207,11 @@ def model_stats(all_servers: list[dict], active: dict | None) -> dict:
             "rented_gpus": sum(row["gpu_count"] - row["free_gpus"] for row in rows),
             "single_servers": len(single),
             "single_rented": sum(row["free_gpus"] == 0 for row in single),
-            "single_ask_median": statistics.median(asks) if asks else None,
+            "single_ask_median": median_ask,
+            "below_median_servers": len(below),
+            "below_median_rented": sum(row["free_gpus"] == 0 for row in below),
+            "above_median_servers": len(above),
+            "above_median_rented": sum(row["free_gpus"] == 0 for row in above),
             "active_mean": active_order.get("mean"),
             "active_median": active_order.get("median"),
             "active_orders": active_order.get("orders"),
@@ -239,12 +248,15 @@ def collect_once() -> dict:
                 raw_subset = []
                 rows = []
                 for server in all_servers:
-                    row = normalize_server(server)
+                    names = server.get("gpu_array") or []
+                    if not names or not isinstance(names[0], str) or not DESKTOP_RTX.fullmatch(names[0]):
+                        continue
+                    row = normalize_server(server, names[0])
                     if row:
                         raw_subset.append(server)
                         rows.append(row)
                 if not rows:
-                    errors.append("Clore marketplace: no desktop RTX 5070 Ti servers found; snapshot rejected")
+                    errors.append("Clore marketplace: no desktop GeForce RTX 30 series or newer servers found; snapshot rejected")
                 else:
                     captured_at = utc_now()
                     snapshot_id = conn.execute(
@@ -260,12 +272,12 @@ def collect_once() -> dict:
                     ).lastrowid
                     conn.executemany(
                         """INSERT INTO clore_servers
-                        (snapshot_id, server_id, gpu_count, free_gpus,
+                        (snapshot_id, server_id, model, gpu_count, free_gpus,
                          posted_usd_per_gpu_hour, price_source, ram_gb,
                          reliability, country, rating_count, max_rental_hours,
                          net_up_mbps, net_down_mbps, cpu, disk, cuda_version, pcie_rev, pcie_width)
                         VALUES
-                        (:snapshot_id, :server_id, :gpu_count, :free_gpus,
+                        (:snapshot_id, :server_id, :model, :gpu_count, :free_gpus,
                          :posted_usd_per_gpu_hour, :price_source, :ram_gb,
                          :reliability, :country, :rating_count, :max_rental_hours,
                          :net_up_mbps, :net_down_mbps, :cpu, :disk, :cuda_version, :pcie_rev, :pcie_width)""",
@@ -285,7 +297,8 @@ def collect_once() -> dict:
         if salad:
             updated_at = salad.get("updatedAt")
             gpu = next((item for item in salad.get("classes", []) if item.get("id") == "rtx-5070-ti"), None)
-            if updated_at and gpu:
+            if updated_at:
+                gpu = gpu or {}
                 window = salad.get("window") or {}
                 conn.execute(
                     """INSERT OR IGNORE INTO salad_rates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -295,7 +308,7 @@ def collect_once() -> dict:
                 )
                 salad_saved = True
             else:
-                errors.append("Salad earnings: 5070 Ti class or updatedAt missing")
+                errors.append("Salad earnings: updatedAt missing")
         conn.execute(
             "UPDATE collection_runs SET finished_at=?, success=?, errors=? WHERE id=?",
             (utc_now(), int(snapshot_id is not None), "\n".join(errors), run_id),
@@ -315,24 +328,46 @@ def cohort(rows: list[sqlite3.Row]) -> dict:
     }
 
 
+def salad_models(raw_gzip: bytes) -> dict:
+    """Keep Salad's published class earnings separate from Clore prices."""
+    try:
+        feed = json.loads(gzip.decompress(raw_gzip))
+    except (OSError, ValueError):
+        return {}
+    result = {}
+    for item in feed.get("classes", []):
+        model = item.get("id", "").replace("rtx-", "RTX ", 1).replace("-", " ")
+        model = re.sub(r"\bti\b", "Ti", model, flags=re.IGNORECASE)
+        model = re.sub(r"\bsuper\b", "SUPER", model, flags=re.IGNORECASE)
+        if DESKTOP_RTX.fullmatch(model):
+            result[model] = {key: item.get(key) for key in ("mean", "p25", "p75", "p99", "work")}
+    return result
+
+
 def latest_summary(conn: sqlite3.Connection) -> dict:
     snap = conn.execute("SELECT id, captured_at, server_count, gpu_count, rented_gpu_count, model_stats_json FROM clore_snapshots ORDER BY id DESC LIMIT 1").fetchone()
-    salad = conn.execute("SELECT updated_at, window_from, window_to, mean, p25, p75, p99, work FROM salad_rates ORDER BY updated_at DESC LIMIT 1").fetchone()
+    salad = conn.execute("SELECT updated_at, window_from, window_to, mean, p25, p75, p99, work, raw_gzip FROM salad_rates ORDER BY updated_at DESC LIMIT 1").fetchone()
     run = conn.execute("SELECT started_at, finished_at, success, errors FROM collection_runs ORDER BY id DESC LIMIT 1").fetchone()
     count = conn.execute("SELECT COUNT(*) FROM clore_snapshots").fetchone()[0]
-    result = {"latest": None, "salad": dict(salad) if salad else None, "last_run": dict(run) if run else None, "snapshot_count": count}
+    salad_data = {key: salad[key] for key in ("updated_at", "window_from", "window_to", "mean", "p25", "p75", "p99", "work")} if salad else None
+    if salad_data:
+        salad_data["by_model"] = salad_models(salad["raw_gzip"])
+    result = {"latest": None, "salad": salad_data, "last_run": dict(run) if run else None, "snapshot_count": count}
     if snap:
         rows = conn.execute("SELECT * FROM clore_servers WHERE snapshot_id=?", (snap["id"],)).fetchall()
+        rows = [r for r in rows if r["model"] == GPU_NAME]
         priced = [r for r in rows if r["posted_usd_per_gpu_hour"] is not None]
-        budget = [r for r in priced if r["posted_usd_per_gpu_hour"] <= 0.18]
         single = [r for r in priced if r["gpu_count"] == 1]
+        reference_price = statistics.median(r["posted_usd_per_gpu_hour"] for r in single) if single else None
+        budget = [r for r in priced if reference_price is not None and r["posted_usd_per_gpu_hour"] <= reference_price]
         active = conn.execute("SELECT * FROM clore_active_prices WHERE snapshot_id=?", (snap["id"],)).fetchone()
         result["latest"] = {
             "id": snap["id"], "captured_at": snap["captured_at"],
             "all": cohort(rows), "budget": cohort(budget),
             "single": cohort(single),
-            "single_budget": cohort([r for r in single if r["posted_usd_per_gpu_hour"] <= 0.18]),
-            "single_above_budget": cohort([r for r in single if r["posted_usd_per_gpu_hour"] > 0.18]),
+            "single_budget": cohort([r for r in single if reference_price is not None and r["posted_usd_per_gpu_hour"] <= reference_price]),
+            "single_above_budget": cohort([r for r in single if reference_price is not None and r["posted_usd_per_gpu_hour"] > reference_price]),
+            "reference_price": reference_price,
             "active_prices": dict(active) if active else None,
             "model_stats": json.loads(snap["model_stats_json"]),
         }
@@ -344,21 +379,21 @@ def history(conn: sqlite3.Connection, days: int) -> list[dict]:
     snaps = conn.execute(
         """SELECT s.captured_at,
           1.0 * SUM(r.gpu_count-r.free_gpus) / NULLIF(SUM(r.gpu_count), 0) AS all_occ,
-          1.0 * SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour<=0.18
+          1.0 * SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour<=json_extract(s.model_stats_json, '$."RTX 5070 Ti".single_ask_median')
                           THEN 1-r.free_gpus ELSE 0 END)
-            / NULLIF(SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour<=0.18
+            / NULLIF(SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour<=json_extract(s.model_stats_json, '$."RTX 5070 Ti".single_ask_median')
                               THEN 1 ELSE 0 END), 0) AS budget_occ,
-          1.0 * SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour>0.18
+          1.0 * SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour>json_extract(s.model_stats_json, '$."RTX 5070 Ti".single_ask_median')
                           THEN 1-r.free_gpus ELSE 0 END)
-            / NULLIF(SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour>0.18
+            / NULLIF(SUM(CASE WHEN r.gpu_count=1 AND r.posted_usd_per_gpu_hour>json_extract(s.model_stats_json, '$."RTX 5070 Ti".single_ask_median')
                               THEN 1 ELSE 0 END), 0) AS above_occ,
           MAX(a.on_demand_mean) AS active_price
         FROM clore_snapshots s
         JOIN clore_servers r ON r.snapshot_id=s.id
         LEFT JOIN clore_active_prices a ON a.snapshot_id=s.id
-        WHERE s.captured_at>=?
+        WHERE s.captured_at>=? AND r.model=?
         GROUP BY s.id ORDER BY s.id""",
-        (cutoff,),
+        (cutoff, GPU_NAME),
     ).fetchall()
     daily = {}
     for snap in snaps:
@@ -395,6 +430,10 @@ def model_history(conn: sqlite3.Connection, days: int, model: str) -> list[dict]
             point[output] = sum(numbers) / len(numbers) if numbers else None
         occ = [value["single_rented"] / value["single_servers"] for value in values if value.get("single_servers")]
         point["occupancy"] = sum(occ) / len(occ) if occ else None
+        for prefix in ("below", "above"):
+            ratios = [value[f"{prefix}_median_rented"] / value[f"{prefix}_median_servers"]
+                      for value in values if value.get(f"{prefix}_median_servers")]
+            point[f"{prefix}_median_occupancy"] = sum(ratios) / len(ratios) if ratios else None
         points.append(point)
     return points
 
@@ -425,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     days = min(1825, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
                     model = parse_qs(parsed.query).get("model", [GPU_NAME])[0]
-                    if "Laptop" in model or not DESKTOP_RTX.fullmatch(model):
+                    if not DESKTOP_RTX.fullmatch(model):
                         raise ValueError("invalid model")
                 except ValueError:
                     self.reply({"error": "invalid days or model"}, 400)
@@ -441,8 +480,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path == "/api/export.csv":
                 output = io.StringIO()
                 writer = csv.writer(output)
-                writer.writerow(("captured_at", "server_id", "gpu_count", "free_gpus", "posted_usd_per_gpu_hour", "price_source", "ram_gb", "reliability", "country", "net_up_mbps", "net_down_mbps", "cpu", "disk", "cuda_version", "pcie_rev", "pcie_width"))
-                for row in conn.execute("""SELECT s.captured_at, r.server_id, r.gpu_count, r.free_gpus,
+                writer.writerow(("captured_at", "server_id", "model", "gpu_count", "free_gpus", "posted_usd_per_gpu_hour", "price_source", "ram_gb", "reliability", "country", "net_up_mbps", "net_down_mbps", "cpu", "disk", "cuda_version", "pcie_rev", "pcie_width"))
+                for row in conn.execute("""SELECT s.captured_at, r.server_id, r.model, r.gpu_count, r.free_gpus,
                     r.posted_usd_per_gpu_hour, r.price_source, r.ram_gb, r.reliability, r.country,
                     r.net_up_mbps, r.net_down_mbps, r.cpu, r.disk, r.cuda_version, r.pcie_rev, r.pcie_width
                     FROM clore_servers r JOIN clore_snapshots s ON s.id=r.snapshot_id ORDER BY s.id, r.server_id"""):
@@ -450,7 +489,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = output.getvalue().encode("utf-8-sig")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition", 'attachment; filename="clore_5070ti_history.csv"')
+                self.send_header("Content-Disposition", 'attachment; filename="clore_desktop_rtx_history.csv"')
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)

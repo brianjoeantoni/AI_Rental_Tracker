@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import statistics
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
@@ -14,7 +15,7 @@ import monitor
 def import_local() -> None:
     if not monitor.DB_PATH.exists():
         raise RuntimeError(f"Local database not found: {monitor.DB_PATH}")
-    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=1)
     imported = 0
     with closing(monitor.connect()):
         pass  # Apply local migrations and backfill source-reported PCIe fields.
@@ -26,18 +27,21 @@ def import_local() -> None:
             if not records:
                 continue
             rows = [dict(row) for row in records]
-            priced = [row for row in records if row["posted_usd_per_gpu_hour"] is not None]
-            budget = [row for row in priced if row["posted_usd_per_gpu_hour"] <= 0.18]
+            selected = [row for row in records if row["model"] == monitor.GPU_NAME]
+            priced = [row for row in selected if row["posted_usd_per_gpu_hour"] is not None]
             single = [row for row in priced if row["gpu_count"] == 1]
-            single_budget = [row for row in single if row["posted_usd_per_gpu_hour"] <= 0.18]
-            single_above = [row for row in single if row["posted_usd_per_gpu_hour"] > 0.18]
+            reference_price = statistics.median(row["posted_usd_per_gpu_hour"] for row in single) if single else None
+            budget = [row for row in priced if reference_price is not None and row["posted_usd_per_gpu_hour"] <= reference_price]
+            single_budget = [row for row in single if reference_price is not None and row["posted_usd_per_gpu_hour"] <= reference_price]
+            single_above = [row for row in single if reference_price is not None and row["posted_usd_per_gpu_hour"] > reference_price]
             active = conn.execute("SELECT * FROM clore_active_prices WHERE snapshot_id=?", (snap["id"],)).fetchone()
             latest = {
                 "id": snap["id"], "captured_at": slot,
-                "all": monitor.cohort(records), "budget": monitor.cohort(budget),
+                "all": monitor.cohort(selected), "budget": monitor.cohort(budget),
                 "single": monitor.cohort(single),
                 "single_budget": monitor.cohort(single_budget),
                 "single_above_budget": monitor.cohort(single_above),
+                "reference_price": reference_price,
                 "active_prices": dict(active) if active else None,
                 "model_stats": json.loads(snap["model_stats_json"]),
             }
@@ -61,8 +65,9 @@ def import_local() -> None:
             statements.append({"sql": DAILY_MODEL_SQL, "params": [slot[:10]]})
             d1_batch(statements)
             imported += 1
-        for salad in conn.execute("SELECT updated_at, captured_at, window_from, window_to, mean, p25, p75, p99, work FROM salad_rates").fetchall():
-            salad_dict = dict(salad)
+        for salad in conn.execute("SELECT updated_at, captured_at, window_from, window_to, mean, p25, p75, p99, work, raw_gzip FROM salad_rates").fetchall():
+            salad_dict = {key: salad[key] for key in ("updated_at", "captured_at", "window_from", "window_to", "mean", "p25", "p75", "p99", "work")}
+            salad_dict["by_model"] = monitor.salad_models(salad["raw_gzip"])
             d1_batch([d1_payload("""
                 WITH payload(j) AS (SELECT ?)
                 INSERT INTO cloud_salad(updated_at,captured_at,data_json)

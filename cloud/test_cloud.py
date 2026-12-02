@@ -72,6 +72,7 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual(bands["unknown"]["rented_gpus"], 0)
 
     def test_full_capture_preserves_scheduled_and_actual_times(self) -> None:
+        slot = collect.monitor.utc_now()
         market = {"all_servers": [{
             "id": 42, "gpu_array": ["RTX 5070 Ti"], "rented": True,
             "price": {"usd": {"on_demand_usd": 4.32}},
@@ -97,12 +98,12 @@ class CloudStorageTests(unittest.TestCase):
 
         original_path = collect.monitor.DB_PATH
         self.addCleanup(setattr, collect.monitor, "DB_PATH", original_path)
-        with patch.dict(os.environ, {"CAPTURE_SLOT": "2026-11-27T00:02:00Z"}), \
+        with patch.dict(os.environ, {"CAPTURE_SLOT": slot}), \
              patch.object(collect.monitor, "fetch_json", side_effect=lambda url: responses[url]), \
              patch.object(collect, "d1_batch", side_effect=local_batch):
             collect.collect()
         snap = self.conn.execute("SELECT slot_at, captured_at, budget_occ, active_price FROM cloud_snapshots").fetchone()
-        self.assertEqual(snap[0], "2026-11-27T00:02:00Z")
+        self.assertEqual(snap[0], slot)
         self.assertTrue(snap[1].endswith("Z"))
         self.assertEqual((snap[2], snap[3]), (1, 0.18))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_recent_servers").fetchone()[0], 1)
@@ -110,7 +111,9 @@ class CloudStorageTests(unittest.TestCase):
         model = self.conn.execute("SELECT samples,occupancy,active_mean FROM cloud_model_daily WHERE model='RTX 4090'").fetchone()
         self.assertEqual(model, (1, 0, 0.28))
         rows = json.loads(self.conn.execute("SELECT rows_json FROM cloud_recent_servers").fetchone()[0])
+        self.assertEqual({row["model"] for row in rows}, {"RTX 5070 Ti", "RTX 4090"})
         self.assertEqual(rows[0]["pcie_width"], 8)
+        self.assertEqual(self.conn.execute("SELECT below_median_occupancy FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()[0], 1)
 
     def test_model_stats_excludes_mixed_and_laptop_hosts(self) -> None:
         def server(server_id, names, rented):
@@ -118,11 +121,28 @@ class CloudStorageTests(unittest.TestCase):
                     "price": {"usd": {"on_demand_usd": 4.8}}, "specs": {}}
         rows = [server(1, ["RTX 4090"], True), server(2, ["RTX 4090"], False),
                 server(3, ["RTX 4090", "RTX 5070 Ti"], True),
-                server(4, ["RTX 4090 Laptop GPU"], True)]
+                server(4, ["RTX 4090 Laptop GPU"], True),
+                server(5, ["RTX 4000 Ada Generation"], True),
+                server(6, ["RTX 6000 Ada Generation"], True),
+                server(7, ["RTX 2080 Ti"], True),
+                server(8, ["H100"], True),
+                server(9, ["RTX 5090 D v2"], True)]
         stats = collect.monitor.model_stats(rows, None)
         self.assertEqual(stats["RTX 4090"]["single_servers"], 2)
         self.assertEqual(stats["RTX 4090"]["single_rented"], 1)
         self.assertNotIn("RTX 4090 Laptop GPU", stats)
+        self.assertEqual(set(stats), {"RTX 4090", "RTX 5090 D v2"})
+
+    def test_model_price_cohorts_use_observed_median(self) -> None:
+        def server(server_id, price, rented):
+            return {"id": server_id, "gpu_array": ["RTX 3070"], "rented": rented,
+                    "price": {"usd": {"on_demand_usd": price * 24}}, "specs": {}}
+        stats = collect.monitor.model_stats([
+            server(1, 0.10, True), server(2, 0.20, False), server(3, 0.30, True),
+        ], None)["RTX 3070"]
+        self.assertAlmostEqual(stats["single_ask_median"], 0.20)
+        self.assertEqual((stats["below_median_servers"], stats["below_median_rented"]), (2, 1))
+        self.assertEqual((stats["above_median_servers"], stats["above_median_rented"]), (1, 1))
 
     def test_existing_local_snapshot_can_be_imported_twice(self) -> None:
         original_path = collect.monitor.DB_PATH

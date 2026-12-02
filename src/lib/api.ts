@@ -27,6 +27,7 @@ export type Summary = {
     single: Cohort;
     single_budget: Cohort;
     single_above_budget: Cohort;
+    reference_price?: number | null;
     active_prices: ActivePrices | null;
     model_stats?: Record<string, {
       servers: number;
@@ -48,6 +49,13 @@ export type Summary = {
     p75: number | null;
     p99: number | null;
     work: number | null;
+    by_model?: Record<string, {
+      mean: number | null;
+      p25: number | null;
+      p75: number | null;
+      p99: number | null;
+      work: number | null;
+    }>;
   } | null;
   last_run: {
     started_at: string;
@@ -74,6 +82,8 @@ export type ModelHistoryPoint = {
   samples: number;
   single_servers: number | null;
   occupancy: number | null;
+  below_median_occupancy: number | null;
+  above_median_occupancy: number | null;
   ask_median: number | null;
   active_mean: number | null;
   active_orders: number | null;
@@ -82,6 +92,7 @@ export type ModelHistoryPoint = {
 export type Server = {
   snapshot_id: number;
   server_id: number;
+  model?: string;
   gpu_count: number;
   free_gpus: number;
   posted_usd_per_gpu_hour: number | null;

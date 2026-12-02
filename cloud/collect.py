@@ -117,20 +117,24 @@ ON CONFLICT(date) DO UPDATE SET
 """
 
 DAILY_MODEL_SQL = """
-INSERT INTO cloud_model_daily(date,model,samples,single_servers,occupancy,ask_median,active_mean,active_orders)
+INSERT INTO cloud_model_daily(date,model,samples,single_servers,occupancy,ask_median,active_mean,active_orders,below_median_occupancy,above_median_occupancy)
 SELECT substr(s.slot_at,1,10), j.key, COUNT(*),
        AVG(json_extract(j.value,'$.single_servers')),
        AVG(1.0 * json_extract(j.value,'$.single_rented') / NULLIF(json_extract(j.value,'$.single_servers'),0)),
        AVG(json_extract(j.value,'$.single_ask_median')),
        AVG(json_extract(j.value,'$.active_mean')),
-       AVG(json_extract(j.value,'$.active_orders'))
+       AVG(json_extract(j.value,'$.active_orders')),
+       AVG(1.0 * json_extract(j.value,'$.below_median_rented') / NULLIF(json_extract(j.value,'$.below_median_servers'),0)),
+       AVG(1.0 * json_extract(j.value,'$.above_median_rented') / NULLIF(json_extract(j.value,'$.above_median_servers'),0))
 FROM cloud_snapshots s, json_each(s.model_stats_json) j
 WHERE substr(s.slot_at,1,10)=? AND json_extract(j.value,'$.single_servers')>0
 GROUP BY j.key
 ON CONFLICT(date,model) DO UPDATE SET
  samples=excluded.samples, single_servers=excluded.single_servers,
  occupancy=excluded.occupancy, ask_median=excluded.ask_median,
- active_mean=excluded.active_mean, active_orders=excluded.active_orders
+ active_mean=excluded.active_mean, active_orders=excluded.active_orders,
+ below_median_occupancy=excluded.below_median_occupancy,
+ above_median_occupancy=excluded.above_median_occupancy
 """
 
 RUN_SQL = """
@@ -199,7 +203,7 @@ def collect() -> None:
                 }
                 statements.append(d1_payload(SNAPSHOT_SQL, payload))
                 statements.append(d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": json.dumps(rows, separators=(",", ":"))}))
-                cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds").replace("+00:00", "Z")
+                cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds").replace("+00:00", "Z")
                 statements.append({"sql": "DELETE FROM cloud_recent_servers WHERE slot_at < ?", "params": [cutoff]})
                 statements.append({"sql": DAILY_SQL, "params": [slot[:10]]})
                 statements.append({"sql": "DELETE FROM cloud_model_daily WHERE date=?", "params": [slot[:10]]})
