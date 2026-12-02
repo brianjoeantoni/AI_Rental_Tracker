@@ -4,7 +4,7 @@ Research dashboard for desktop GeForce **RTX 30, 40, and 50 series** rental supp
 
 ## Free cloud recorder
 
-The free cloud path reuses the pattern in `BTC-Futures`: a small Cloudflare Cron Worker dispatches `.github/workflows/collect.yml` every 15 minutes. The GitHub runner runs the existing Python parser and writes compact results to Cloudflare D1 via its REST API. Cloudflare Pages serves the React app and its read API. Vercel and paid Cloudflare Workers are not required.
+The free cloud path reuses the pattern in `BTC-Futures`: a small Cloudflare Cron Worker dispatches `.github/workflows/collect.yml` hourly. The GitHub runner runs the existing Python parser and writes compact results to Cloudflare D1 via its REST API. Cloudflare Pages serves the React app and its read API. Vercel and paid Cloudflare Workers are not required.
 
 The dashboard and D1 database are live at <https://rental-signal.pages.dev/>. The Cloudflare Cron Worker is deployed with a repository-scoped dispatch token. Its first automatic GitHub Actions run completed successfully on December 2, 2026 at 07:47 UTC and wrote a fresh D1 snapshot. The cloud recorder does not require this computer to stay on; the separate local scheduled task continues recording locally when it is on.
 
@@ -19,9 +19,9 @@ The common desktop RTX model study baseline was reset on **December 2, 2026 at 0
 
 The local observations through November 28, 2026 were imported into D1 before the common-baseline reset and are available only in the verified SQL backup and the local SQLite archive. To import local observations into a separate D1 database, set the three `CLOUDFLARE_*` values in your local terminal and run `python cloud/import_local.py`. Do not run that import against the live study database, since it would reintroduce observations before the baseline. The original compressed source rows remain in the local SQLite file.
 
-The scheduled slots are `:02`, `:17`, `:32`, and `:47` UTC each hour. GitHub Actions still has no guaranteed start time. The collector stores both the scheduled slot and the actual capture timestamp; the dashboard flags stale captures and missing slots. If a workflow fails, review its GitHub Actions log. The scheduler's dispatch errors appear in Cloudflare Worker logs.
+The scheduled Clore slot is `:02` UTC each hour. Salad is sampled on the first successful collector run of each UTC day. GitHub Actions still has no guaranteed start time. The collector stores both the scheduled slot and the actual capture timestamp; the dashboard flags stale captures and missing slots. If a workflow fails, review its GitHub Actions log. The scheduler's dispatch errors appear in Cloudflare Worker logs.
 
-**Free-tier retention:** Model-level statistics make each capture larger. The design retains 180 days of compact 15-minute Clore observations, one day of normalized server-level rows, and daily price/occupancy/model averages for longer comparison. Salad Network Monitor samples are stored once per UTC day as one compact row of supported desktop models. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size, rows read, and rows written monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
+**Free-tier retention:** Model-level statistics make each capture larger. The design retains 180 days of compact hourly Clore observations, one day of normalized server-level rows, and daily price/occupancy/model averages for longer comparison. Salad Network Monitor samples are stored once per UTC day as one compact row of supported desktop models. The cloud CSV exports the *latest* server snapshot. Unlike the local database, the cloud database does not retain compressed original source rows. Monitor D1 size, rows read, and rows written monthly; if the free limit approaches, shorten detailed retention while preserving daily aggregates. No automatic paid upgrade is needed.
 
 ## Run it in VS Code
 
@@ -36,7 +36,7 @@ Open the local URL printed by Vite (normally <http://localhost:5173/>). `npm run
 
 The dashboard uses the shadcn sidebar layout and a one-click **Light/Dark** theme button in the header. New browsers start in light mode; the choice is saved locally. Theme values live in `src/index.css`, and `ThemeProvider` applies the document-level `.dark` class. When adding UI, use semantic classes such as `bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, and `border-border`. Charts use `--chart-*` CSS variables so their colors follow the theme. Avoid fixed light or dark hex colors in components.
 
-The **AI Rental Tracker Collector** Windows scheduled task was installed on this PC on November 27, 2026. It runs `python backend/monitor.py collect` every 15 minutes, even when the dashboard is closed. Keep the PC awake and connected; missed time cannot be reconstructed from the current marketplace feed. If you move the project folder or Python installation, run the installer again.
+The **AI Rental Tracker Collector** Windows scheduled task was installed on this PC on November 27, 2026. It runs `python backend/monitor.py collect` hourly, even when the dashboard is closed. Keep the PC awake and connected; missed time cannot be reconstructed from the current marketplace feed. If you move the project folder or Python installation, run the installer again.
 
 ```powershell
 Get-ScheduledTaskInfo -TaskName 'AI Rental Tracker Collector'
@@ -49,15 +49,15 @@ To reinstall or remove that task:
 ./scripts/uninstall-collector-task.ps1
 ```
 
-If you do **not** use Task Scheduler, run `python backend/monitor.py serve` instead of `serve --no-collect`. That starts the same 15-minute collector in the backend process; collection stops when that process closes. Avoid running both methods together because they would produce duplicate snapshots.
+If you do **not** use Task Scheduler, run `python backend/monitor.py serve` instead of `serve --no-collect`. That starts the same hourly collector in the backend process; collection stops when that process closes. Avoid running both methods together because they would produce duplicate snapshots.
 
 You can also capture once with `python backend/monitor.py collect` or the dashboard's **Capture now** button.
 
 ## What is recorded
 
-- **Clore marketplace, every 15 minutes:** homogeneous desktop GeForce RTX 30/40/50 server model and ID, GPU count, free GPU count, posted on-demand USD price per GPU-hour, price currency source, RAM, reliability, network upload/download speed, country, CPU, disk, rating count, source-reported PCIe generation and lane width, and the compressed original JSON for matching servers. Datacenter, workstation, laptop, mixed GPU, and RTX 20 series hosts are excluded.
+- **Clore marketplace, hourly:** homogeneous desktop GeForce RTX 30/40/50 server model and ID, GPU count, free GPU count, posted on-demand USD price per GPU-hour, price currency source, RAM, reliability, network upload/download speed, country, CPU, disk, rating count, source-reported PCIe generation and lane width, and the compressed original JSON for matching servers. Datacenter, workstation, laptop, mixed GPU, and RTX 20 series hosts are excluded.
 - **Model statistics:** model-level counts, single GPU posted median, sampled occupancy, median price cohort occupancy, active-order mean and order count. Counts and medians for other RTX models were captured from November 28, 2026; their server-level rows and median occupancy cohorts start with this expansion. Historic local 5070 Ti snapshots were backfilled, but earlier server details for other models cannot be reconstructed.
-- **Clore active orders, every 15 minutes:** source-reported mean and median USD/GPU-hour prices plus GPU and order counts for on-demand and spot rentals.
+- **Clore active orders, hourly:** source-reported mean and median USD/GPU-hour prices plus GPU and order counts for on-demand and spot rentals.
 - **Salad Network Monitor:** one sample per UTC day of the current average and top-25% average hourly earnings, rate range, and demand tier for supported desktop GeForce RTX models. The collector retries on later runs if the daily sample is missing. Unsupported classes remain blank. This is a daily *sample* of a live metric, not a 24-hour average.
 - **PRL context:** manually entered mining revenue estimates with a source and note. The app does not infer which GPU rentals are mining.
 
@@ -66,6 +66,8 @@ The database is at `data/monitor.sqlite3`. The dashboard exports all Clore serve
 ## How to interpret the charts
 
 **Snapshot occupancy** is the share of listed GPUs marked rented at one observation time. The daily chart averages those snapshots. It is not a particular host's paid-hours utilization. A server may appear and disappear, and cheap hosts can have different RAM, reliability, and rental terms from expensive ones.
+
+The Clore cadence changed from 15 minutes to hourly on December 2, 2026. Earlier saved days retain their original 15-minute samples, so daily means across that transition have different numbers of observations. Missing hours are not interpolated.
 
 The price split is recalculated from each model's median posted ask among priced single GPU servers at each capture. At or below median and above median are relative cohorts; the median changes over time. Older model snapshots without server-level detail have no cohort history and appear as gaps.
 

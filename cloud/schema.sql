@@ -1,4 +1,4 @@
--- 180 days of 15-minute observations and one day of server-level rows
+-- 180 days of hourly observations and one day of server-level rows
 -- leave room within D1 Free's 500 MB per-database limit. Daily points persist longer.
 CREATE TABLE IF NOT EXISTS cloud_snapshots (
   slot_at TEXT PRIMARY KEY,

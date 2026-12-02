@@ -24,11 +24,11 @@ export async function onRequest(context) {
         db.prepare("SELECT date,captured_at,data_json FROM cloud_salad_monitor_daily ORDER BY date DESC LIMIT 1").first(),
         db.prepare("SELECT started_at, finished_at, success, errors FROM cloud_runs ORDER BY slot_at DESC LIMIT 1").first(),
         db.prepare("SELECT COALESCE(SUM(samples), 0) AS n FROM cloud_daily WHERE date >= ?").bind(retentionAgo).first(),
-        db.prepare("SELECT MIN(slot_at) AS first_slot, MAX(slot_at) AS last_slot, COUNT(*) AS n FROM cloud_snapshots WHERE slot_at >= ? AND substr(slot_at,15,2) IN ('02','17','32','47')").bind(weekAgo).first(),
+        db.prepare("SELECT MIN(slot_at) AS first_slot, MAX(slot_at) AS last_slot, COUNT(*) AS n FROM cloud_snapshots WHERE slot_at >= ? AND substr(slot_at,15,2) = '02'").bind(weekAgo).first(),
         db.prepare("SELECT value FROM cloud_settings WHERE key='study_start'").first(),
       ]);
       const expected = scheduled?.n > 0
-        ? Math.round((Date.parse(scheduled.last_slot) - Date.parse(scheduled.first_slot)) / 900_000) + 1
+        ? Math.round((Date.parse(scheduled.last_slot) - Date.parse(scheduled.first_slot)) / 3_600_000) + 1
         : 0;
       return json({
         latest: snapshot ? { ...JSON.parse(snapshot.summary_json), model_stats: JSON.parse(snapshot.model_stats_json) } : null,

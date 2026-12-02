@@ -766,7 +766,7 @@ function App() {
             </div>
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {CLOUD_MODE
-                ? "The cloud collector targets 15-minute slots. Cloudflare D1 keeps 180 days of snapshots, longer daily trends, and one day of server details."
+                ? "The cloud collector targets hourly Clore slots and daily Salad samples. Cloudflare D1 keeps 180 days of Clore snapshots, longer daily trends, and one day of server details."
                 : "Snapshots are stored in SQLite on this computer. Keep the collector running or install the scheduled task."}
             </p>
           </div>
@@ -1028,7 +1028,7 @@ function App() {
                     </div>
                     <div className="flex justify-between gap-3">
                       <span className="text-muted-foreground">
-                        Saved 15-minute snapshots
+                        Saved Clore snapshots
                       </span>
                       <span className="font-medium text-foreground tabular-nums">
                         {summary?.snapshot_count ?? 0}
@@ -1037,7 +1037,7 @@ function App() {
                     {CLOUD_MODE && (
                       <div className="flex justify-between gap-3">
                         <span className="text-muted-foreground">
-                          Missing 15-minute slots (7d)
+                          Missing hourly slots (7d)
                         </span>
                         <span
                           className={`font-medium tabular-nums ${(summary?.missing_slots_7d ?? 0) > 0 ? "text-warning" : "text-success"}`}
@@ -1061,7 +1061,7 @@ function App() {
                     Time series
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Clore charts average 15-minute snapshots. Salad charts use one sample per UTC day; missing days remain gaps.
+                    Clore charts show the daily mean of saved snapshots (hourly going forward). Salad charts use one sample per UTC day; missing days remain gaps.
                   </p>
                 </div>
                 <div className="flex rounded-lg border border-border bg-muted p-1">
@@ -1594,13 +1594,13 @@ function App() {
                   </CardHeader>
                   <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                     <p>
-                      Every 15 minutes, the collector requests Clore’s public
+                      Every hour, the collector requests Clore’s public
                       marketplace feed and records free GPUs, posted price, RAM,
                       reliability, and country for homogeneous desktop GeForce
                       RTX 30, 40, and 50 series servers. Workstation, datacenter,
                       laptop, and mixed GPU hosts are excluded.
                       {CLOUD_MODE
-                        ? " Cloud history keeps 180 days of compact 15-minute observations, longer daily trends, and one day of server-level rows."
+                        ? " Cloud history keeps 180 days of compact hourly observations, longer daily trends, and one day of server-level rows."
                         : " The local database also keeps compressed original source rows."}
                     </p>
                     <p>

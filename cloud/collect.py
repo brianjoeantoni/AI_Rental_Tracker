@@ -29,7 +29,7 @@ def capture_slot() -> str:
     value = os.environ.get("CAPTURE_SLOT", "").strip()
     if not value:
         now = datetime.now(timezone.utc)
-        slot = now - timedelta(minutes=(now.minute - 2) % 15, seconds=now.second, microseconds=now.microsecond)
+        slot = now - timedelta(minutes=(now.minute - 2) % 60, seconds=now.second, microseconds=now.microsecond)
         return slot.isoformat(timespec="seconds").replace("+00:00", "Z")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))

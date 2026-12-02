@@ -22,7 +22,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "monitor.sqlite3"
-INTERVAL_SECONDS = 15 * 60
+INTERVAL_SECONDS = 60 * 60
 MARKET_URL = "https://clore.ai/webapi/marketplace/servers"
 ACTIVE_URL = "https://api.clore.ai/v1/gpu_mean_prices"
 SALAD_URL = "https://app-api.salad.com/api/v2/demand-monitor/gpu"
