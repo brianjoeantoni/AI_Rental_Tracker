@@ -64,6 +64,7 @@ export type Summary = {
     errors: string;
   } | null;
   snapshot_count: number;
+  study_started_at?: string | null;
   missing_slots_7d?: number;
 };
 

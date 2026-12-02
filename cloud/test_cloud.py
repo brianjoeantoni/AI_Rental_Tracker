@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import collect
 import import_local
-from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SALAD_SQL, SNAPSHOT_SQL, d1_payload, price_bands
+from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SALAD_SQL, SNAPSHOT_SQL, d1_payload, day_bounds, price_bands
 
 
 class CloudStorageTests(unittest.TestCase):
@@ -38,9 +38,9 @@ class CloudStorageTests(unittest.TestCase):
                 "active_orders": 1,
             }})
             self.conn.execute(SNAPSHOT_SQL, d1_payload(SNAPSHOT_SQL, payload)["params"])
-            self.conn.execute(DAILY_SQL, (slot[:10],))
+            self.conn.execute(DAILY_SQL, day_bounds(slot))
             self.conn.execute("DELETE FROM cloud_model_daily WHERE date=?", (slot[:10],))
-            self.conn.execute(DAILY_MODEL_SQL, (slot[:10],))
+            self.conn.execute(DAILY_MODEL_SQL, day_bounds(slot))
         row = self.conn.execute("SELECT samples,budget_occ FROM cloud_daily").fetchone()
         self.assertEqual(row, (1, 0))
         model_row = self.conn.execute("SELECT samples,occupancy FROM cloud_model_daily WHERE model='RTX 4090'").fetchone()
@@ -60,6 +60,12 @@ class CloudStorageTests(unittest.TestCase):
             self.conn.execute(RECENT_SQL, d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": rows})["params"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_recent_servers").fetchone()[0], 1)
         self.assertEqual(json.loads(self.conn.execute("SELECT rows_json FROM cloud_recent_servers").fetchone()[0])[0]["posted_usd_per_gpu_hour"], 0.17)
+
+    def test_history_queries_use_date_indexes(self) -> None:
+        daily_plan = self.conn.execute("EXPLAIN QUERY PLAN " + DAILY_SQL.split("ON CONFLICT")[0].replace("INSERT INTO cloud_daily(date,samples,all_occ,budget_occ,above_occ,active_price)", ""), day_bounds("2026-12-02T08:17:00Z")).fetchall()
+        self.assertTrue(any("sqlite_autoindex_cloud_snapshots" in row[3] for row in daily_plan))
+        model_plan = self.conn.execute("EXPLAIN QUERY PLAN SELECT * FROM cloud_model_daily WHERE model=? AND date>=?", ("RTX 4090", "2026-12-02")).fetchall()
+        self.assertTrue(any("idx_cloud_model_daily_model_date" in row[3] for row in model_plan))
 
     def test_price_band_counts_rented_gpus(self) -> None:
         rows = [

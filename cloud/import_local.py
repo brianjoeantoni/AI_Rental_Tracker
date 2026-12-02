@@ -8,7 +8,7 @@ import statistics
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_batch, d1_payload, price_bands
+from collect import DAILY_MODEL_SQL, DAILY_SQL, RECENT_SQL, SNAPSHOT_SQL, d1_batch, d1_payload, day_bounds, price_bands
 import monitor
 
 
@@ -60,9 +60,9 @@ def import_local() -> None:
             statements = [d1_payload(SNAPSHOT_SQL, payload)]
             if datetime.fromisoformat(slot.replace("Z", "+00:00")) >= cutoff:
                 statements.append(d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": json.dumps(rows, separators=(",", ":"))}))
-            statements.append({"sql": DAILY_SQL, "params": [slot[:10]]})
+            statements.append({"sql": DAILY_SQL, "params": day_bounds(slot)})
             statements.append({"sql": "DELETE FROM cloud_model_daily WHERE date=?", "params": [slot[:10]]})
-            statements.append({"sql": DAILY_MODEL_SQL, "params": [slot[:10]]})
+            statements.append({"sql": DAILY_MODEL_SQL, "params": day_bounds(slot)})
             d1_batch(statements)
             imported += 1
         for salad in conn.execute("SELECT updated_at, captured_at, window_from, window_to, mean, p25, p75, p99, work, raw_gzip FROM salad_rates").fetchall():

@@ -730,7 +730,7 @@ function App() {
             </div>
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {CLOUD_MODE
-                ? "The cloud collector targets 15-minute slots. Cloudflare D1 keeps one year of snapshots, longer daily trends, and one day of server details."
+                ? "The cloud collector targets 15-minute slots. Cloudflare D1 keeps 180 days of snapshots, longer daily trends, and one day of server details."
                 : "Snapshots are stored in SQLite on this computer. Keep the collector running or install the scheduled task."}
             </p>
           </div>
@@ -819,6 +819,7 @@ function App() {
             </select>
             <span className="text-xs text-muted-foreground">
               {modelOptions.length} eligible models in the latest Clore snapshot · desktop GeForce RTX 30 series and newer
+              {CLOUD_MODE && summary?.study_started_at && ` · Common baseline ${localTime(summary.study_started_at)}`}
             </span>
           </div>
 
@@ -1553,7 +1554,7 @@ function App() {
                       RTX 30, 40, and 50 series servers. Workstation, datacenter,
                       laptop, and mixed GPU hosts are excluded.
                       {CLOUD_MODE
-                        ? " Cloud history keeps one year of compact 15-minute observations, longer daily trends, and one day of server-level rows."
+                        ? " Cloud history keeps 180 days of compact 15-minute observations, longer daily trends, and one day of server-level rows."
                         : " The local database also keeps compressed original source rows."}
                     </p>
                     <p>

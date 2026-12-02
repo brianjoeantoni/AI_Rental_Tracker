@@ -17,12 +17,14 @@ export async function onRequest(context) {
   try {
     if (request.method === "GET" && route === "/api/summary") {
       const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
-      const [snapshot, salad, run, count, scheduled] = await Promise.all([
+      const retentionAgo = new Date(Date.now() - 180 * 86400_000).toISOString().slice(0, 10);
+      const [snapshot, salad, run, count, scheduled, studyStart] = await Promise.all([
         db.prepare("SELECT summary_json, model_stats_json FROM cloud_snapshots ORDER BY captured_at DESC LIMIT 1").first(),
         db.prepare("SELECT data_json FROM cloud_salad ORDER BY updated_at DESC LIMIT 1").first(),
-        db.prepare("SELECT started_at, finished_at, success, errors FROM cloud_runs ORDER BY finished_at DESC LIMIT 1").first(),
-        db.prepare("SELECT COUNT(*) AS n FROM cloud_snapshots").first(),
+        db.prepare("SELECT started_at, finished_at, success, errors FROM cloud_runs ORDER BY slot_at DESC LIMIT 1").first(),
+        db.prepare("SELECT COALESCE(SUM(samples), 0) AS n FROM cloud_daily WHERE date >= ?").bind(retentionAgo).first(),
         db.prepare("SELECT MIN(slot_at) AS first_slot, MAX(slot_at) AS last_slot, COUNT(*) AS n FROM cloud_snapshots WHERE slot_at >= ? AND substr(slot_at,15,2) IN ('02','17','32','47')").bind(weekAgo).first(),
+        db.prepare("SELECT value FROM cloud_settings WHERE key='study_start'").first(),
       ]);
       const expected = scheduled?.n > 0
         ? Math.round((Date.parse(scheduled.last_slot) - Date.parse(scheduled.first_slot)) / 900_000) + 1
@@ -32,6 +34,7 @@ export async function onRequest(context) {
         salad: salad ? JSON.parse(salad.data_json) : null,
         last_run: run ?? null,
         snapshot_count: count?.n ?? 0,
+        study_started_at: studyStart?.value ?? null,
         missing_slots_7d: Math.max(0, expected - (scheduled?.n ?? 0)),
       });
     }
