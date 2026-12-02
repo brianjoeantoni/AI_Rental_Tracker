@@ -55,6 +55,13 @@ import {
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ModeToggle } from "@/components/mode-toggle";
@@ -765,7 +772,7 @@ function App() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-[1400px] space-y-7 px-5 py-7 md:px-8 md:py-9">
+        <div className="mx-auto w-full min-w-0 max-w-[1400px] space-y-7 px-5 py-7 md:px-8 md:py-9">
           <div className="flex flex-wrap items-end justify-between gap-5">
             <div>
               <div className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-[.16em] text-info uppercase">
@@ -808,15 +815,18 @@ function App() {
 
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
             <Label htmlFor="market-model" className="text-sm font-medium text-foreground">GPU model</Label>
-            <select
-              id="market-model"
+            <Select
               value={selectedModel}
-              onChange={(event) => setSelectedModel(event.target.value)}
-              className="min-w-44 rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground"
+              onValueChange={(value) => { if (value) setSelectedModel(value); }}
             >
-              {!modelOptions.includes(selectedModel) && <option value={selectedModel}>{selectedModel}</option>}
-              {modelOptions.map((model) => <option key={model} value={model}>{model}</option>)}
-            </select>
+              <SelectTrigger id="market-model" className="min-w-44 bg-background text-foreground">
+                <SelectValue placeholder="Select GPU model" />
+              </SelectTrigger>
+              <SelectContent className="max-h-72">
+                {!modelOptions.includes(selectedModel) && <SelectItem value={selectedModel}>{selectedModel}</SelectItem>}
+                {modelOptions.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}
+              </SelectContent>
+            </Select>
             <span className="text-xs text-muted-foreground">
               {modelOptions.length} eligible models in the latest Clore snapshot · desktop GeForce RTX 30 series and newer
               {CLOUD_MODE && summary?.study_started_at && ` · Common baseline ${localTime(summary.study_started_at)}`}
@@ -896,7 +906,7 @@ function App() {
           <Tabs
             value={view}
             onValueChange={(value) => setView(value as View)}
-            className="w-full"
+            className="w-full min-w-0"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
               <TabsList className="bg-popover p-1">
@@ -1125,7 +1135,7 @@ function App() {
               </div>
             </TabsContent>
 
-            <TabsContent value="listings" className="space-y-5 pt-5">
+            <TabsContent value="listings" className="min-w-0 space-y-5 pt-5">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold text-foreground">
@@ -1155,9 +1165,9 @@ function App() {
                   ))}
                 </div>
               </div>
-              <Card className="overflow-hidden border-border bg-card py-0 shadow-none">
+              <Card className="min-w-0 overflow-hidden border-border bg-card py-0 shadow-none">
                 <CardContent className="p-0">
-                  <div className="max-h-[640px] overflow-auto">
+                  <div className="max-h-[640px] min-w-0 overflow-auto">
                     <Table>
                       <TableHeader className="sticky top-0 z-10 bg-muted">
                         <TableRow className="border-border hover:bg-transparent">
@@ -1331,21 +1341,18 @@ function App() {
                   >
                     GPU model
                   </Label>
-                  <select
-                    id="fork-model"
+                  <Select
                     value={selectedModel}
-                    onChange={(event) => setSelectedModel(event.target.value)}
-                    className="block min-w-52 rounded-md border border-border bg-popover px-3 py-2 text-sm text-foreground"
+                    onValueChange={(value) => { if (value) setSelectedModel(value); }}
                   >
-                    {!modelOptions.includes(selectedModel) && (
-                      <option value={selectedModel}>{selectedModel}</option>
-                    )}
-                    {modelOptions.map((model) => (
-                      <option key={model} value={model}>
-                        {model}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger id="fork-model" className="min-w-52 bg-background text-foreground">
+                      <SelectValue placeholder="Select GPU model" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72">
+                      {!modelOptions.includes(selectedModel) && <SelectItem value={selectedModel}>{selectedModel}</SelectItem>}
+                      {modelOptions.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <Alert className="border-warning/20 bg-warning/5 text-foreground">
