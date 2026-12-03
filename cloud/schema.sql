@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS cloud_model_daily (
   ask_median REAL,
   active_mean REAL,
   active_orders REAL,
+  competitive_cutoff REAL,
+  competitive_servers REAL,
+  competitive_gross_per_hour REAL,
+  competitive_samples INTEGER,
   PRIMARY KEY(date, model)
 );
 CREATE INDEX IF NOT EXISTS idx_cloud_model_daily_model_date ON cloud_model_daily(model, date);

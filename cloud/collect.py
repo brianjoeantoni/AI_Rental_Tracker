@@ -134,7 +134,7 @@ ON CONFLICT(date) DO UPDATE SET
 """
 
 DAILY_MODEL_SQL = """
-INSERT INTO cloud_model_daily(date,model,samples,single_servers,occupancy,ask_median,active_mean,active_orders,below_median_occupancy,above_median_occupancy)
+INSERT INTO cloud_model_daily(date,model,samples,single_servers,occupancy,ask_median,active_mean,active_orders,below_median_occupancy,above_median_occupancy,competitive_cutoff,competitive_servers,competitive_gross_per_hour,competitive_samples)
 SELECT substr(s.slot_at,1,10), j.key, COUNT(*),
        AVG(json_extract(j.value,'$.single_servers')),
        AVG(1.0 * json_extract(j.value,'$.single_rented') / NULLIF(json_extract(j.value,'$.single_servers'),0)),
@@ -142,7 +142,11 @@ SELECT substr(s.slot_at,1,10), j.key, COUNT(*),
        AVG(json_extract(j.value,'$.active_mean')),
        AVG(json_extract(j.value,'$.active_orders')),
        AVG(1.0 * json_extract(j.value,'$.below_median_rented') / NULLIF(json_extract(j.value,'$.below_median_servers'),0)),
-       AVG(1.0 * json_extract(j.value,'$.above_median_rented') / NULLIF(json_extract(j.value,'$.above_median_servers'),0))
+       AVG(1.0 * json_extract(j.value,'$.above_median_rented') / NULLIF(json_extract(j.value,'$.above_median_servers'),0)),
+       AVG(json_extract(j.value,'$.competitive_cutoff')),
+       AVG(json_extract(j.value,'$.competitive_servers')),
+       AVG(json_extract(j.value,'$.competitive_gross_per_hour')),
+       COUNT(json_extract(j.value,'$.competitive_gross_per_hour'))
 FROM cloud_snapshots s, json_each(s.model_stats_json) j
 WHERE s.slot_at >= ? AND s.slot_at < ? AND json_extract(j.value,'$.single_servers')>0
 GROUP BY j.key
@@ -151,7 +155,11 @@ ON CONFLICT(date,model) DO UPDATE SET
  occupancy=excluded.occupancy, ask_median=excluded.ask_median,
  active_mean=excluded.active_mean, active_orders=excluded.active_orders,
  below_median_occupancy=excluded.below_median_occupancy,
- above_median_occupancy=excluded.above_median_occupancy
+ above_median_occupancy=excluded.above_median_occupancy,
+ competitive_cutoff=excluded.competitive_cutoff,
+ competitive_servers=excluded.competitive_servers,
+ competitive_gross_per_hour=excluded.competitive_gross_per_hour,
+ competitive_samples=excluded.competitive_samples
 """
 
 RUN_SQL = """

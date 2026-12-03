@@ -100,6 +100,10 @@ export type ModelHistoryPoint = {
   ask_median: number | null;
   active_mean: number | null;
   active_orders: number | null;
+  competitive_cutoff: number | null;
+  competitive_servers: number | null;
+  competitive_gross_per_hour: number | null;
+  competitive_samples: number | null;
 };
 
 export type SaladHistoryPoint = {

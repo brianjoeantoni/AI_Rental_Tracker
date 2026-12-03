@@ -395,6 +395,63 @@ function SaladEarningsChart({ points }: { points: SaladHistoryPoint[] }) {
   </div>;
 }
 
+function EarningsComparisonChart({
+  clore,
+  salad,
+  days,
+  asOf,
+}: {
+  clore: ModelHistoryPoint[];
+  salad: SaladHistoryPoint[];
+  days: number;
+  asOf: number;
+}) {
+  const cloreByDay = new Map(clore.map((point) => [point.date, point]));
+  const saladByDay = new Map(salad.map((point) => [point.date, point]));
+  const today = new Date(asOf);
+  today.setUTCHours(0, 0, 0, 0);
+  const data = Array.from({ length: days }, (_, index) => {
+    const day = new Date(today);
+    day.setUTCDate(day.getUTCDate() - days + index + 1);
+    const date = day.toISOString().slice(0, 10);
+    return {
+      date,
+      clore: cloreByDay.get(date)?.competitive_gross_per_hour ?? null,
+      salad: saladByDay.get(date)?.mean ?? null,
+    };
+  });
+  const mean = (key: "clore" | "salad") => {
+    const values = data.map((point) => point[key]).filter((value): value is number => value != null);
+    return { value: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, count: values.length };
+  };
+  const cloreMean = mean("clore");
+  const saladMean = mean("salad");
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+        <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore estimate <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr · {cloreMean.count}/{days} days</span>
+        <span className="text-muted-foreground"><span className="text-chart-5">●</span> Salad network average <strong className="text-foreground">{money(saladMean.value, 4)}</strong>/hr · {saladMean.count}/{days} days</span>
+      </div>
+      {cloreMean.count + saladMean.count === 0 ? (
+        <EmptyChart message="The earnings comparison starts with the next Clore capture and the daily Salad sample." />
+      ) : (
+        <div className="h-[300px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={data} margin={{ top: 10, right: 20, left: -12, bottom: 0 }}>
+              <CartesianGrid stroke="var(--border)" strokeDasharray="4 5" vertical={false} />
+              <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={24} />
+              <YAxis domain={[0, "auto"]} tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(value: number) => `$${value.toFixed(2)}`} />
+              <ChartTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }} formatter={(value, name) => [money(Number(value), 4), name === "clore" ? "Clore estimated gross" : "Salad network average"]} />
+              <Line type="monotone" dataKey="clore" stroke="var(--chart-1)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+              <Line type="monotone" dataKey="salad" stroke="var(--chart-5)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ForkOccupancyChart({
   points,
   forkDate,
@@ -493,6 +550,9 @@ function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [modelHistory, setModelHistory] = useState<ModelHistoryPoint[]>([]);
   const [saladHistory, setSaladHistory] = useState<SaladHistoryPoint[]>([]);
+  const [comparisonModelHistory, setComparisonModelHistory] = useState<ModelHistoryPoint[]>([]);
+  const [comparisonSaladHistory, setComparisonSaladHistory] = useState<SaladHistoryPoint[]>([]);
+  const [comparisonDays, setComparisonDays] = useState(7);
   const [selectedModel, setSelectedModel] = useState(
     () => window.localStorage.getItem("rental-signal:model") ?? "RTX 5070 Ti",
   );
@@ -522,14 +582,17 @@ function App() {
     try {
       const [s, mh, sh, m, p] = await Promise.all([
         api.summary(),
-        api.modelHistory(period, selectedModel),
-        api.saladHistory(period, selectedModel),
+        api.modelHistory(Math.max(period, 30), selectedModel),
+        api.saladHistory(Math.max(period, 30), selectedModel),
         api.servers(),
         api.prl(),
       ]);
       setSummary(s);
-      setModelHistory(mh.points);
-      setSaladHistory(sh.points);
+      const periodCutoff = new Date(Date.now() - period * 86400_000).toISOString().slice(0, 10);
+      setModelHistory(mh.points.filter((point) => point.date >= periodCutoff));
+      setSaladHistory(sh.points.filter((point) => point.date >= periodCutoff));
+      setComparisonModelHistory(mh.points);
+      setComparisonSaladHistory(sh.points);
       setServers(m.servers);
       setPrl(p.observations);
       setCheckedAt(Date.now());
@@ -1119,6 +1182,30 @@ function App() {
                   </CardContent>
                 </Card>
               </div>
+              <Card className="border-border bg-card shadow-none">
+                <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="space-y-1">
+                    <CardTitle className="text-base text-foreground">Estimated gross earnings · {selectedModel}</CardTitle>
+                    <CardDescription className="text-xs text-muted-foreground">
+                      USD per GPU-hour · Clore idle listings count as zero · before power and fees
+                    </CardDescription>
+                  </div>
+                  <div className="flex shrink-0 rounded-lg border border-border bg-muted p-1" aria-label="Earnings comparison period">
+                    {[3, 7, 30].map((days) => (
+                      <button key={days} type="button" onClick={() => setComparisonDays(days)} aria-pressed={comparisonDays === days}
+                        className={`rounded-md px-2.5 py-1 text-xs font-medium ${comparisonDays === days ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+                        {days}d
+                      </button>
+                    ))}
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <EarningsComparisonChart clore={comparisonModelHistory} salad={comparisonSaladHistory} days={comparisonDays} asOf={checkedAt} />
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Clore is a posted-price estimate for the lowest-priced quarter of single GPU listings. Salad is a daily Network Monitor sample across Chefs, with an unpublished exact idle-hour denominator. Neither line is your actual host payout; today’s points are provisional. See Methodology for the calculation.
+                  </p>
+                </CardContent>
+              </Card>
               <div className="grid gap-5 lg:grid-cols-3">
                 <Card className="border-border bg-card shadow-none lg:col-span-2">
                   <CardHeader>
@@ -1653,6 +1740,25 @@ function App() {
                   </CardContent>
                 </Card>
               </div>
+              <Card className="border-border bg-card shadow-none">
+                <CardHeader>
+                  <CardTitle className="text-base text-foreground">How the earnings comparison is calculated</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
+                  <p>
+                    <strong className="text-foreground">Clore estimate:</strong> For each hourly capture and GPU model, sort priced single GPU listings by posted on-demand USD/GPU-hour. Keep listings at or below the 25th percentile ask, including ties. Add each rented listing’s posted hourly ask and zero for each available listing, then divide by the number of kept listings. The daily point averages those hourly values. This is gross before platform fees, electricity, and hardware costs.
+                  </p>
+                  <p>
+                    The low-price cohort changes with the market. Listed asks may differ from contract prices; server specifications, spot rentals, downtime, and unlisted machines are not controlled. Earlier captures without this statistic show gaps, and a market cohort is not a forecast for one host.
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Salad network average:</strong> One daily reading of the Network Monitor’s average across Chefs with this GPU. Salad says spending more hours Chopping raises earnings and that waiting between jobs is normal, which supports idle time while online affecting this rate. Its exact averaging denominator is not published. Salad’s separate seven-day earnings page explicitly includes waiting hours; this chart currently uses the Network Monitor. Neither figure counts hours when your machine is offline.
+                  </p>
+                  <p>
+                    The 3/7/30-day buttons average available daily points separately for each platform, rather than claiming audited earnings for that period. Missing days are excluded and the current UTC day is incomplete. The two series have different evidence quality.
+                  </p>
+                </CardContent>
+              </Card>
               <Card className="border-border bg-card shadow-none">
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2 text-base text-foreground">

@@ -132,6 +132,8 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual({row["model"] for row in rows}, {"RTX 5070 Ti", "RTX 4090"})
         self.assertEqual(rows[0]["pcie_width"], 8)
         self.assertEqual(self.conn.execute("SELECT below_median_occupancy FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()[0], 1)
+        earnings = self.conn.execute("SELECT competitive_gross_per_hour, competitive_samples FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()
+        self.assertEqual(earnings, (0.18, 1))
         self.assertEqual(json.loads(self.conn.execute("SELECT data_json FROM cloud_salad_monitor_daily").fetchone()[0]), salad)
 
     def test_model_stats_excludes_mixed_and_laptop_hosts(self) -> None:
@@ -162,6 +164,19 @@ class CloudStorageTests(unittest.TestCase):
         self.assertAlmostEqual(stats["single_ask_median"], 0.20)
         self.assertEqual((stats["below_median_servers"], stats["below_median_rented"]), (2, 1))
         self.assertEqual((stats["above_median_servers"], stats["above_median_rented"]), (1, 1))
+
+    def test_competitive_earnings_include_idle_and_exclude_high_asks(self) -> None:
+        def server(server_id, price, rented):
+            return {"id": server_id, "gpu_array": ["RTX 5070 Ti"], "rented": rented,
+                    "price": {"usd": {"on_demand_usd": price * 24}}, "specs": {}}
+        stats = collect.monitor.model_stats([
+            server(1, 0.10, True), server(2, 0.10, False),
+            server(3, 0.20, True), server(4, 2.00, False),
+        ], None)["RTX 5070 Ti"]
+        self.assertAlmostEqual(stats["competitive_cutoff"], 0.10)
+        self.assertEqual(stats["competitive_servers"], 2)
+        self.assertEqual(stats["competitive_rented"], 1)
+        self.assertAlmostEqual(stats["competitive_gross_per_hour"], 0.05)
 
     def test_existing_local_snapshot_can_be_imported_twice(self) -> None:
         original_path = collect.monitor.DB_PATH

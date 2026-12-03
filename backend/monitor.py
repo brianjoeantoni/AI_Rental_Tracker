@@ -230,8 +230,11 @@ def model_stats(all_servers: list[dict], active: dict | None) -> dict:
     result = {}
     for model, rows in sorted(by_model.items()):
         single = [row for row in rows if row["gpu_count"] == 1]
-        asks = [row["posted_usd_per_gpu_hour"] for row in single if row["posted_usd_per_gpu_hour"] is not None]
+        asks = sorted(row["posted_usd_per_gpu_hour"] for row in single if row["posted_usd_per_gpu_hour"] is not None)
         median_ask = statistics.median(asks) if asks else None
+        competitive_cutoff = asks[(len(asks) - 1) // 4] if asks else None
+        competitive = [row for row in single if competitive_cutoff is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] <= competitive_cutoff]
+        competitive_gross = (sum(row["posted_usd_per_gpu_hour"] for row in competitive if row["free_gpus"] == 0) / len(competitive)) if competitive else None
         below = [row for row in single if median_ask is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] <= median_ask]
         above = [row for row in single if median_ask is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] > median_ask]
         active_order = (prices.get(f"NVIDIA GeForce {model}") or {}).get("on_demand") or {}
@@ -242,6 +245,10 @@ def model_stats(all_servers: list[dict], active: dict | None) -> dict:
             "single_servers": len(single),
             "single_rented": sum(row["free_gpus"] == 0 for row in single),
             "single_ask_median": median_ask,
+            "competitive_cutoff": competitive_cutoff,
+            "competitive_servers": len(competitive),
+            "competitive_rented": sum(row["free_gpus"] == 0 for row in competitive),
+            "competitive_gross_per_hour": competitive_gross,
             "below_median_servers": len(below),
             "below_median_rented": sum(row["free_gpus"] == 0 for row in below),
             "above_median_servers": len(above),
@@ -475,9 +482,12 @@ def model_history(conn: sqlite3.Connection, days: int, model: str) -> list[dict]
     for (day, model), values in sorted(daily.items()):
         point = {"date": day, "model": model, "samples": len(values)}
         for key, output in (("single_servers", "single_servers"), ("single_ask_median", "ask_median"),
-                            ("active_mean", "active_mean"), ("active_orders", "active_orders")):
+                            ("active_mean", "active_mean"), ("active_orders", "active_orders"),
+                            ("competitive_cutoff", "competitive_cutoff"), ("competitive_servers", "competitive_servers"),
+                            ("competitive_gross_per_hour", "competitive_gross_per_hour")):
             numbers = [value[key] for value in values if value.get(key) is not None]
             point[output] = sum(numbers) / len(numbers) if numbers else None
+        point["competitive_samples"] = sum(value.get("competitive_gross_per_hour") is not None for value in values)
         occ = [value["single_rented"] / value["single_servers"] for value in values if value.get("single_servers")]
         point["occupancy"] = sum(occ) / len(occ) if occ else None
         for prefix in ("below", "above"):
