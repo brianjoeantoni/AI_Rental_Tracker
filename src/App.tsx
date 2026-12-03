@@ -417,6 +417,7 @@ function EarningsComparisonChart({
     return {
       date,
       clore: cloreByDay.get(date)?.competitive_gross_per_hour ?? null,
+      cloreSamples: cloreByDay.get(date)?.competitive_samples ?? 0,
       salad: saladByDay.get(date)?.mean ?? null,
     };
   });
@@ -426,10 +427,11 @@ function EarningsComparisonChart({
   };
   const cloreMean = mean("clore");
   const saladMean = mean("salad");
+  const cloreSamples = data.reduce((total, point) => total + point.cloreSamples, 0);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore estimate <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr · {cloreMean.count}/{days} days</span>
+        <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore estimate <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr · {cloreSamples} hourly samples across {cloreMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-5">●</span> Salad network average <strong className="text-foreground">{money(saladMean.value, 4)}</strong>/hr · {saladMean.count}/{days} days</span>
       </div>
       {cloreMean.count + saladMean.count === 0 ? (
