@@ -771,7 +771,7 @@ function App() {
     ? checkedAt - new Date(latest.captured_at).getTime()
     : Infinity;
   const healthy =
-    summary?.last_run?.success === 1 && captureAgeMs < 30 * 60_000 && !error;
+    summary?.last_run?.success === 1 && captureAgeMs < 90 * 60_000 && !error;
 
   return (
     <SidebarProvider>
@@ -857,7 +857,7 @@ function App() {
               <span
                 className={`size-1.5 rounded-full ${healthy ? "bg-success" : "bg-warning"}`}
               />
-              {healthy ? "Last capture succeeded" : "Collector status unknown"}
+              {healthy ? "Last capture succeeded" : summary?.last_run?.success === 1 && captureAgeMs >= 90 * 60_000 ? "Capture overdue" : "Collector status unknown"}
             </Badge>
             <span className="hidden text-xs text-muted-foreground sm:inline">
               Last capture: {localTime(latest?.captured_at)}
@@ -1185,21 +1185,20 @@ function App() {
                 </Card>
               </div>
               <Card className="border-border bg-card shadow-none">
-                <CardHeader className="gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <CardHeader className="gap-3 sm:flex sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1">
                     <CardTitle className="text-base text-foreground">Estimated gross earnings · {selectedModel}</CardTitle>
                     <CardDescription className="text-xs text-muted-foreground">
                       USD per GPU-hour · Clore idle listings count as zero · before power and fees
                     </CardDescription>
                   </div>
-                  <div className="flex shrink-0 rounded-lg border border-border bg-muted p-1" aria-label="Earnings comparison period">
-                    {[3, 7, 30].map((days) => (
-                      <button key={days} type="button" onClick={() => setComparisonDays(days)} aria-pressed={comparisonDays === days}
-                        className={`rounded-md px-2.5 py-1 text-xs font-medium ${comparisonDays === days ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
-                        {days}d
-                      </button>
-                    ))}
-                  </div>
+                  <Tabs value={String(comparisonDays)} onValueChange={(value) => setComparisonDays(Number(value))} className="w-fit shrink-0">
+                    <TabsList className="bg-popover p-1" aria-label="Earnings comparison period">
+                      {[3, 7, 30].map((days) => (
+                        <TabsTrigger key={days} value={String(days)}>{days}d</TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <EarningsComparisonChart clore={comparisonModelHistory} salad={comparisonSaladHistory} days={comparisonDays} asOf={checkedAt} />
