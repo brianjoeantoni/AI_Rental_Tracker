@@ -132,8 +132,8 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual({row["model"] for row in rows}, {"RTX 5070 Ti", "RTX 4090"})
         self.assertEqual(rows[0]["pcie_width"], 8)
         self.assertEqual(self.conn.execute("SELECT below_median_occupancy FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()[0], 1)
-        earnings = self.conn.execute("SELECT competitive_gross_per_hour, competitive_samples FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()
-        self.assertEqual(earnings, (0.18, 1))
+        earnings = self.conn.execute("SELECT competitive_gross_per_hour, competitive_samples, competitive_33_gross_per_hour, competitive_33_samples, competitive_50_gross_per_hour, competitive_50_samples FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()
+        self.assertEqual(earnings, (0.18, 1, 0.18, 1, 0.18, 1))
         self.assertEqual(json.loads(self.conn.execute("SELECT data_json FROM cloud_salad_monitor_daily").fetchone()[0]), salad)
 
     def test_model_stats_excludes_mixed_and_laptop_hosts(self) -> None:
@@ -177,6 +177,36 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual(stats["competitive_servers"], 2)
         self.assertEqual(stats["competitive_rented"], 1)
         self.assertAlmostEqual(stats["competitive_gross_per_hour"], 0.05)
+
+    def test_price_cohort_widths_are_computed_independently(self) -> None:
+        def server(server_id, price, rented):
+            return {"id": server_id, "gpu_array": ["RTX 5070 Ti"], "rented": rented,
+                    "price": {"usd": {"on_demand_usd": price * 24}}, "specs": {}}
+        stats = collect.monitor.model_stats([
+            server(1, 0.10, True), server(2, 0.11, False),
+            server(3, 0.12, True), server(4, 0.13, True),
+            server(5, 0.14, False), server(6, 0.15, False),
+            server(7, 0.16, False), server(8, 0.17, False),
+        ], None)["RTX 5070 Ti"]
+        self.assertEqual((stats["competitive_servers"], stats["competitive_33_servers"], stats["competitive_50_servers"]), (2, 3, 4))
+        self.assertAlmostEqual(stats["competitive_gross_per_hour"], 0.05)
+        self.assertAlmostEqual(stats["competitive_33_gross_per_hour"], 0.22 / 3)
+        self.assertAlmostEqual(stats["competitive_50_gross_per_hour"], 0.35 / 4)
+
+    def test_new_cohort_history_does_not_backfill_old_capture(self) -> None:
+        day = "2026-12-05"
+        for hour, stats in ((0, {"competitive_gross_per_hour": 0.10}),
+                            (1, {"competitive_gross_per_hour": 0.20, "competitive_33_gross_per_hour": 0.15, "competitive_50_gross_per_hour": 0.12})):
+            slot = f"{day}T{hour:02d}:02:00Z"
+            payload = {"slot_at": slot, "captured_at": slot, "server_count": 1,
+                       "gpu_count": 1, "rented_gpu_count": 1,
+                       "summary_json": "{}", "price_bands_json": "{}",
+                       "model_stats_json": json.dumps({"RTX 5070 Ti": {"single_servers": 1, **stats}})}
+            self.conn.execute(SNAPSHOT_SQL, d1_payload(SNAPSHOT_SQL, payload)["params"])
+        self.conn.execute(DAILY_MODEL_SQL, day_bounds(f"{day}T01:02:00Z"))
+        row = self.conn.execute("SELECT competitive_gross_per_hour, competitive_samples, competitive_33_gross_per_hour, competitive_33_samples, competitive_50_gross_per_hour, competitive_50_samples FROM cloud_model_daily").fetchone()
+        self.assertAlmostEqual(row[0], 0.15)
+        self.assertEqual(row[1:], (2, 0.15, 1, 0.12, 1))
 
     def test_existing_local_snapshot_can_be_imported_twice(self) -> None:
         original_path = collect.monitor.DB_PATH

@@ -60,7 +60,7 @@ export async function onRequest(context) {
       if (!/^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$/.test(model)) return json({ error: "invalid model" }, 400);
       const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
       const result = await db.prepare(
-        "SELECT date, model, samples, single_servers, occupancy, ask_median, active_mean, active_orders, below_median_occupancy, above_median_occupancy, competitive_cutoff, competitive_servers, competitive_gross_per_hour, competitive_samples FROM cloud_model_daily WHERE date >= ? AND model = ? ORDER BY date",
+        "SELECT date, model, samples, single_servers, occupancy, ask_median, active_mean, active_orders, below_median_occupancy, above_median_occupancy, competitive_cutoff, competitive_servers, competitive_gross_per_hour, competitive_samples, competitive_33_cutoff, competitive_33_servers, competitive_33_gross_per_hour, competitive_33_samples, competitive_50_cutoff, competitive_50_servers, competitive_50_gross_per_hour, competitive_50_samples FROM cloud_model_daily WHERE date >= ? AND model = ? ORDER BY date",
       ).bind(cutoff, model).all();
       return json({ days, model, points: result.results });
     }

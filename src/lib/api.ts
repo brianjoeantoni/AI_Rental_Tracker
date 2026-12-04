@@ -104,6 +104,14 @@ export type ModelHistoryPoint = {
   competitive_servers: number | null;
   competitive_gross_per_hour: number | null;
   competitive_samples: number | null;
+  competitive_33_cutoff: number | null;
+  competitive_33_servers: number | null;
+  competitive_33_gross_per_hour: number | null;
+  competitive_33_samples: number | null;
+  competitive_50_cutoff: number | null;
+  competitive_50_servers: number | null;
+  competitive_50_gross_per_hour: number | null;
+  competitive_50_samples: number | null;
 };
 
 export type SaladHistoryPoint = {

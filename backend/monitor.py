@@ -232,9 +232,14 @@ def model_stats(all_servers: list[dict], active: dict | None) -> dict:
         single = [row for row in rows if row["gpu_count"] == 1]
         asks = sorted(row["posted_usd_per_gpu_hour"] for row in single if row["posted_usd_per_gpu_hour"] is not None)
         median_ask = statistics.median(asks) if asks else None
-        competitive_cutoff = asks[(len(asks) - 1) // 4] if asks else None
-        competitive = [row for row in single if competitive_cutoff is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] <= competitive_cutoff]
-        competitive_gross = (sum(row["posted_usd_per_gpu_hour"] for row in competitive if row["free_gpus"] == 0) / len(competitive)) if competitive else None
+        price_cohorts = {}
+        for denominator, suffix in ((4, ""), (3, "_33"), (2, "_50")):
+            cutoff = asks[(len(asks) - 1) // denominator] if asks else None
+            cohort = [row for row in single if cutoff is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] <= cutoff]
+            price_cohorts[f"competitive{suffix}_cutoff"] = cutoff
+            price_cohorts[f"competitive{suffix}_servers"] = len(cohort)
+            price_cohorts[f"competitive{suffix}_rented"] = sum(row["free_gpus"] == 0 for row in cohort)
+            price_cohorts[f"competitive{suffix}_gross_per_hour"] = (sum(row["posted_usd_per_gpu_hour"] for row in cohort if row["free_gpus"] == 0) / len(cohort)) if cohort else None
         below = [row for row in single if median_ask is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] <= median_ask]
         above = [row for row in single if median_ask is not None and row["posted_usd_per_gpu_hour"] is not None and row["posted_usd_per_gpu_hour"] > median_ask]
         active_order = (prices.get(f"NVIDIA GeForce {model}") or {}).get("on_demand") or {}
@@ -245,10 +250,7 @@ def model_stats(all_servers: list[dict], active: dict | None) -> dict:
             "single_servers": len(single),
             "single_rented": sum(row["free_gpus"] == 0 for row in single),
             "single_ask_median": median_ask,
-            "competitive_cutoff": competitive_cutoff,
-            "competitive_servers": len(competitive),
-            "competitive_rented": sum(row["free_gpus"] == 0 for row in competitive),
-            "competitive_gross_per_hour": competitive_gross,
+            **price_cohorts,
             "below_median_servers": len(below),
             "below_median_rented": sum(row["free_gpus"] == 0 for row in below),
             "above_median_servers": len(above),
@@ -484,10 +486,18 @@ def model_history(conn: sqlite3.Connection, days: int, model: str) -> list[dict]
         for key, output in (("single_servers", "single_servers"), ("single_ask_median", "ask_median"),
                             ("active_mean", "active_mean"), ("active_orders", "active_orders"),
                             ("competitive_cutoff", "competitive_cutoff"), ("competitive_servers", "competitive_servers"),
-                            ("competitive_gross_per_hour", "competitive_gross_per_hour")):
+                            ("competitive_gross_per_hour", "competitive_gross_per_hour"),
+                            ("competitive_33_cutoff", "competitive_33_cutoff"),
+                            ("competitive_33_servers", "competitive_33_servers"),
+                            ("competitive_33_gross_per_hour", "competitive_33_gross_per_hour"),
+                            ("competitive_50_cutoff", "competitive_50_cutoff"),
+                            ("competitive_50_servers", "competitive_50_servers"),
+                            ("competitive_50_gross_per_hour", "competitive_50_gross_per_hour")):
             numbers = [value[key] for value in values if value.get(key) is not None]
             point[output] = sum(numbers) / len(numbers) if numbers else None
         point["competitive_samples"] = sum(value.get("competitive_gross_per_hour") is not None for value in values)
+        for suffix in ("_33", "_50"):
+            point[f"competitive{suffix}_samples"] = sum(value.get(f"competitive{suffix}_gross_per_hour") is not None for value in values)
         occ = [value["single_rented"] / value["single_servers"] for value in values if value.get("single_servers")]
         point["occupancy"] = sum(occ) / len(occ) if occ else None
         for prefix in ("below", "above"):

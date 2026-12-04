@@ -134,7 +134,7 @@ ON CONFLICT(date) DO UPDATE SET
 """
 
 DAILY_MODEL_SQL = """
-INSERT INTO cloud_model_daily(date,model,samples,single_servers,occupancy,ask_median,active_mean,active_orders,below_median_occupancy,above_median_occupancy,competitive_cutoff,competitive_servers,competitive_gross_per_hour,competitive_samples)
+INSERT INTO cloud_model_daily(date,model,samples,single_servers,occupancy,ask_median,active_mean,active_orders,below_median_occupancy,above_median_occupancy,competitive_cutoff,competitive_servers,competitive_gross_per_hour,competitive_samples,competitive_33_cutoff,competitive_33_servers,competitive_33_gross_per_hour,competitive_33_samples,competitive_50_cutoff,competitive_50_servers,competitive_50_gross_per_hour,competitive_50_samples)
 SELECT substr(s.slot_at,1,10), j.key, COUNT(*),
        AVG(json_extract(j.value,'$.single_servers')),
        AVG(1.0 * json_extract(j.value,'$.single_rented') / NULLIF(json_extract(j.value,'$.single_servers'),0)),
@@ -146,7 +146,15 @@ SELECT substr(s.slot_at,1,10), j.key, COUNT(*),
        AVG(json_extract(j.value,'$.competitive_cutoff')),
        AVG(json_extract(j.value,'$.competitive_servers')),
        AVG(json_extract(j.value,'$.competitive_gross_per_hour')),
-       COUNT(json_extract(j.value,'$.competitive_gross_per_hour'))
+       COUNT(json_extract(j.value,'$.competitive_gross_per_hour')),
+       AVG(json_extract(j.value,'$.competitive_33_cutoff')),
+       AVG(json_extract(j.value,'$.competitive_33_servers')),
+       AVG(json_extract(j.value,'$.competitive_33_gross_per_hour')),
+       COUNT(json_extract(j.value,'$.competitive_33_gross_per_hour')),
+       AVG(json_extract(j.value,'$.competitive_50_cutoff')),
+       AVG(json_extract(j.value,'$.competitive_50_servers')),
+       AVG(json_extract(j.value,'$.competitive_50_gross_per_hour')),
+       COUNT(json_extract(j.value,'$.competitive_50_gross_per_hour'))
 FROM cloud_snapshots s, json_each(s.model_stats_json) j
 WHERE s.slot_at >= ? AND s.slot_at < ? AND json_extract(j.value,'$.single_servers')>0
 GROUP BY j.key
@@ -159,7 +167,15 @@ ON CONFLICT(date,model) DO UPDATE SET
  competitive_cutoff=excluded.competitive_cutoff,
  competitive_servers=excluded.competitive_servers,
  competitive_gross_per_hour=excluded.competitive_gross_per_hour,
- competitive_samples=excluded.competitive_samples
+ competitive_samples=excluded.competitive_samples,
+ competitive_33_cutoff=excluded.competitive_33_cutoff,
+ competitive_33_servers=excluded.competitive_33_servers,
+ competitive_33_gross_per_hour=excluded.competitive_33_gross_per_hour,
+ competitive_33_samples=excluded.competitive_33_samples,
+ competitive_50_cutoff=excluded.competitive_50_cutoff,
+ competitive_50_servers=excluded.competitive_50_servers,
+ competitive_50_gross_per_hour=excluded.competitive_50_gross_per_hour,
+ competitive_50_samples=excluded.competitive_50_samples
 """
 
 RUN_SQL = """
