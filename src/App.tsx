@@ -11,6 +11,7 @@ import {
   HardDrive,
   Info,
   LoaderCircle,
+  Network,
   Play,
   RefreshCw,
   ServerCog,
@@ -66,6 +67,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ModeToggle } from "@/components/mode-toggle";
+import { NosanaView } from "@/components/nosana-view";
 import {
   Sidebar,
   SidebarContent,
@@ -105,7 +107,7 @@ const localTime = (value: string | null | undefined) =>
       }).format(new Date(value)) + " ICT"
     : "—";
 
-type View = "overview" | "listings" | "fork" | "method";
+type View = "overview" | "listings" | "nosana" | "fork" | "method";
 type ListingFilter = "single-budget" | "single-all" | "all";
 
 function median(values: number[]): number | null {
@@ -796,6 +798,7 @@ function App() {
                   [
                     ["overview", Activity, "Overview"],
                     ["listings", HardDrive, "Marketplace"],
+                    ["nosana", Network, "Nosana"],
                     ["fork", TrendingUp, "Fork study"],
                     ["method", Info, "Methodology"],
                   ] as const
@@ -827,6 +830,10 @@ function App() {
                 <span className="size-1.5 rounded-full bg-purple" />
                 Salad Network Monitor
               </div>
+              <div className="flex items-center gap-2">
+                <span className="size-1.5 rounded-full bg-info" />
+                Nosana markets
+              </div>
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
@@ -838,7 +845,7 @@ function App() {
             </div>
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {CLOUD_MODE
-                ? "The cloud collector targets hourly Clore slots and daily Salad samples. Cloudflare D1 keeps 180 days of Clore snapshots, longer daily trends, and one day of server details."
+                ? "The cloud collector targets hourly Clore and Nosana slots and daily Salad samples. D1 keeps 180 days of hourly snapshots and longer daily trends."
                 : "Snapshots are stored in SQLite on this computer. Keep the collector running or install the scheduled task."}
             </p>
           </div>
@@ -853,7 +860,7 @@ function App() {
             <span className="text-muted-foreground">Research</span>
             <span className="text-muted-foreground">/</span>
             <span className="font-medium text-foreground">
-              {selectedModel} monitor
+              {view === "nosana" ? "Nosana markets" : `${selectedModel} monitor`}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -881,12 +888,10 @@ function App() {
                 intelligence
               </div>
               <h1 className="text-3xl font-semibold tracking-tight text-foreground md:text-[38px]">
-                Desktop RTX market monitor
+                {view === "nosana" ? "Nosana GPU market monitor" : "Desktop RTX market monitor"}
               </h1>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-                Track selected-model occupancy, active rental prices, and Salad earnings
-                over time. Numbers are observations, not guaranteed host
-                returns.
+                {view === "nosana" ? "Track Premium and Community market prices, running hosts, and queued demand over time. These are market observations, not host payouts." : "Track selected-model occupancy, active rental prices, and Salad earnings over time. Numbers are observations, not guaranteed host returns."}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -914,7 +919,7 @@ function App() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
+          {view !== "nosana" && <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
             <Label htmlFor="market-model" className="text-sm font-medium text-foreground">GPU model</Label>
             <Select
               value={selectedModel}
@@ -932,7 +937,7 @@ function App() {
               {modelOptions.length} eligible models in the latest Clore snapshot · desktop GeForce RTX 30 series and newer
               {CLOUD_MODE && summary?.study_started_at && ` · Common baseline ${localTime(summary.study_started_at)}`}
             </span>
-          </div>
+          </div>}
 
           {error && (
             <Alert className="border-warning/30 bg-warning/10 text-warning">
@@ -953,7 +958,7 @@ function App() {
             </Alert>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {view !== "nosana" && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {loading ? (
               Array.from({ length: 4 }).map((_, i) => (
                 <Skeleton key={i} className="h-36 bg-muted" />
@@ -1002,7 +1007,7 @@ function App() {
                 />
               </>
             )}
-          </div>
+          </div>}
 
           <Tabs
             value={view}
@@ -1013,14 +1018,17 @@ function App() {
               <TabsList className="bg-popover p-1">
                 <TabsTrigger value="overview">Overview</TabsTrigger>
                 <TabsTrigger value="listings">Marketplace</TabsTrigger>
+                <TabsTrigger value="nosana">Nosana</TabsTrigger>
                 <TabsTrigger value="fork">Fork study</TabsTrigger>
                 <TabsTrigger value="method">Methodology</TabsTrigger>
               </TabsList>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              {view !== "nosana" && <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Clock3 className="size-3.5" /> {summary?.snapshot_count ?? 0}{" "}
                 snapshots saved
-              </div>
+              </div>}
             </div>
+
+            <TabsContent value="nosana"><NosanaView /></TabsContent>
 
             <TabsContent value="overview" className="space-y-5 pt-5">
               <div className="grid gap-5 xl:grid-cols-[1.25fr_.75fr]">
@@ -1755,6 +1763,17 @@ function App() {
                         Salad definitions
                       </SourceLink>
                     </div>
+                  </CardContent>
+                </Card>
+                <Card className="border-border bg-card shadow-none">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-base text-foreground"><Network className="size-4 text-info" /> Nosana markets</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
+                    <p>Each hour, we record published host reward and market price, running hosts, queued available hosts, and queued jobs for desktop RTX 30/40/50 pools. Premium and Community markets remain separate. The RTX 5070 pool includes 5070 Ti hosts.</p>
+                    <p>Working share is running ÷ (running + queued hosts), averaged across saved hourly samples for each UTC day. The market list’s available/total fraction uses queued hosts over active hosts, so one minus that fraction matches the instantaneous working share. Idle or offline registrations are outside this denominator. A queued job signals demand pressure, not a guaranteed amount of future paid work.</p>
+                    <p>Published host reward applies only while a job runs. It is not a host’s audited payout per calendar hour. The Nosana charts do not estimate one host’s long-run utilization or merge market prices with Clore and Salad earnings.</p>
+                    <SourceLink href="https://explore.nosana.com/markets">Nosana Explore</SourceLink>
                   </CardContent>
                 </Card>
               </div>

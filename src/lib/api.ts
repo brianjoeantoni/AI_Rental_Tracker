@@ -121,6 +121,34 @@ export type SaladHistoryPoint = {
   top25_mean: number | null;
 };
 
+export type NosanaMarket = {
+  market_address: string;
+  pool: string;
+  tier: "PREMIUM" | "COMMUNITY";
+  name: string;
+  host_reward_usd_per_hour: number | null;
+  display_price_usd_per_hour: number | null;
+  network_fee_percent: number | null;
+  running_hosts: number;
+  queued_hosts: number;
+  active_hosts: number;
+  working_share: number | null;
+  queued_jobs: number | null;
+};
+
+export type NosanaHistoryPoint = {
+  date: string;
+  pool: string;
+  tier: "PREMIUM" | "COMMUNITY";
+  samples: number;
+  working_share: number | null;
+  host_reward_usd_per_hour: number | null;
+  display_price_usd_per_hour: number | null;
+  running_hosts: number | null;
+  queued_hosts: number | null;
+  queued_jobs: number | null;
+};
+
 export type Server = {
   snapshot_id: number;
   server_id: number;
@@ -185,6 +213,8 @@ export const api = {
     request<{ days: number; model: string; points: SaladHistoryPoint[] }>(
       `/api/salad-history?days=${days}&model=${encodeURIComponent(model)}`,
     ),
+  nosanaLatest: () => request<{ slot_at: string | null; captured_at: string | null; markets: NosanaMarket[] }>("/api/nosana-latest"),
+  nosanaHistory: (days: number, pool: string) => request<{ days: number; pool: string; points: NosanaHistoryPoint[] }>(`/api/nosana-history?days=${days}&pool=${encodeURIComponent(pool)}`),
   servers: () =>
     request<{ captured_at: string | null; servers: Server[] }>("/api/servers"),
   prl: () => request<{ observations: PrlObservation[] }>("/api/prl"),

@@ -20,6 +20,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
+import nosana
+
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "monitor.sqlite3"
 INTERVAL_SECONDS = 60 * 60
@@ -119,6 +121,9 @@ def connect() -> sqlite3.Connection:
         );
         CREATE TABLE IF NOT EXISTS salad_monitor_daily (
             date TEXT PRIMARY KEY, captured_at TEXT NOT NULL, data_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS nosana_snapshots (
+            slot_at TEXT PRIMARY KEY, captured_at TEXT NOT NULL, data_json TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS prl_observations (
             id INTEGER PRIMARY KEY, observed_at TEXT NOT NULL,
@@ -271,6 +276,12 @@ def collect_once(fetch_salad: bool | None = None) -> dict:
         with closing(connect()) as conn:
             fetch_salad = conn.execute("SELECT 1 FROM salad_monitor_daily WHERE date=?", (started_at[:10],)).fetchone() is None
     salad_monitor = None
+    nosana_data = None
+    try:
+        nosana_data, nosana_errors = nosana.collect_markets()
+        errors.extend(nosana_errors)
+    except Exception as exc:
+        errors.append(f"Nosana markets: {type(exc).__name__}: {exc}")
     if fetch_salad:
         try:
             salad_monitor = fetch_salad_monitor()
@@ -350,6 +361,11 @@ def collect_once(fetch_salad: bool | None = None) -> dict:
                 (started_at[:10], utc_now(), json.dumps(salad_monitor, separators=(",", ":"))),
             )
             salad_saved = True
+        if nosana_data:
+            conn.execute(
+                "INSERT OR REPLACE INTO nosana_snapshots(slot_at,captured_at,data_json) VALUES (?,?,?)",
+                (started_at[:13] + ":00:00Z", nosana_data["captured_at"], json.dumps(nosana_data["markets"], separators=(",", ":"))),
+            )
         conn.execute(
             "UPDATE collection_runs SET finished_at=?, success=?, errors=? WHERE id=?",
             (utc_now(), int(snapshot_id is not None), "\n".join(errors), run_id),
@@ -431,6 +447,22 @@ def salad_monitor_history(conn: sqlite3.Connection, days: int, model: str) -> li
         points.append({"date": row["date"], "captured_at": row["captured_at"],
                        "mean": rates.get("mean"), "top25_mean": rates.get("top25_mean")})
     return points
+
+
+def nosana_history(conn: sqlite3.Connection, days: int, pool: str) -> list[dict]:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
+    rows = conn.execute("SELECT slot_at,data_json FROM nosana_snapshots WHERE substr(slot_at,1,10)>=? ORDER BY slot_at", (cutoff,))
+    grouped: dict[tuple[str, str], list[dict]] = {}
+    for row in rows:
+        for market in json.loads(row["data_json"]):
+            if market.get("pool") == pool:
+                grouped.setdefault((row["slot_at"][:10], market["tier"]), []).append(market)
+    def average(items: list[dict], key: str) -> float | None:
+        values = [item[key] for item in items if isinstance(item.get(key), (int, float))]
+        return sum(values) / len(values) if values else None
+    return [{"date": date, "pool": pool, "tier": tier, "samples": len(items),
+             **{key: average(items, key) for key in ("working_share", "host_reward_usd_per_hour", "display_price_usd_per_hour", "running_hosts", "queued_hosts", "queued_jobs")}}
+            for (date, tier), items in sorted(grouped.items())]
 
 
 def history(conn: sqlite3.Connection, days: int) -> list[dict]:
@@ -550,6 +582,19 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply({"error": "invalid days or model"}, 400)
                     return
                 self.reply({"days": days, "model": model, "points": salad_monitor_history(conn, days, model)})
+            elif parsed.path == "/api/nosana-latest":
+                row = conn.execute("SELECT slot_at,captured_at,data_json FROM nosana_snapshots ORDER BY slot_at DESC LIMIT 1").fetchone()
+                self.reply({"slot_at": row["slot_at"], "captured_at": row["captured_at"], "markets": json.loads(row["data_json"])} if row else {"slot_at": None, "captured_at": None, "markets": []})
+            elif parsed.path == "/api/nosana-history":
+                try:
+                    days = min(1825, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
+                    pool = parse_qs(parsed.query).get("pool", ["nvidia-5070"])[0]
+                    if not nosana.POOL.fullmatch(pool) or pool.endswith("-community"):
+                        raise ValueError("invalid pool")
+                except ValueError:
+                    self.reply({"error": "invalid days or pool"}, 400)
+                    return
+                self.reply({"days": days, "pool": pool, "points": nosana_history(conn, days, pool)})
             elif parsed.path == "/api/servers":
                 snap = conn.execute("SELECT id, captured_at FROM clore_snapshots ORDER BY id DESC LIMIT 1").fetchone()
                 rows = conn.execute("SELECT * FROM clore_servers WHERE snapshot_id=? ORDER BY posted_usd_per_gpu_hour", (snap["id"],)).fetchall() if snap else []

@@ -196,6 +196,33 @@ SELECT json_extract(j,'$.date'), json_extract(j,'$.captured_at'),
  json_extract(j,'$.data_json') FROM payload
 """
 
+NOSANA_SNAPSHOT_SQL = """
+WITH payload(j) AS (SELECT ?)
+INSERT INTO cloud_nosana_snapshots(slot_at,captured_at,data_json)
+SELECT json_extract(j,'$.slot_at'),json_extract(j,'$.captured_at'),json_extract(j,'$.data_json') FROM payload WHERE 1
+ON CONFLICT(slot_at) DO UPDATE SET captured_at=excluded.captured_at,data_json=excluded.data_json
+"""
+
+NOSANA_DAILY_SQL = """
+INSERT INTO cloud_nosana_daily
+(date,pool,tier,samples,working_share,host_reward_usd_per_hour,display_price_usd_per_hour,running_hosts,queued_hosts,queued_jobs)
+SELECT substr(s.slot_at,1,10),json_extract(j.value,'$.pool'),json_extract(j.value,'$.tier'),COUNT(*),
+ AVG(json_extract(j.value,'$.working_share')),
+ AVG(json_extract(j.value,'$.host_reward_usd_per_hour')),
+ AVG(json_extract(j.value,'$.display_price_usd_per_hour')),
+ AVG(json_extract(j.value,'$.running_hosts')),
+ AVG(json_extract(j.value,'$.queued_hosts')),
+ AVG(json_extract(j.value,'$.queued_jobs'))
+FROM cloud_nosana_snapshots s,json_each(s.data_json) j
+WHERE s.slot_at>=? AND s.slot_at<?
+GROUP BY json_extract(j.value,'$.pool'),json_extract(j.value,'$.tier')
+ON CONFLICT(date,pool,tier) DO UPDATE SET
+ samples=excluded.samples,working_share=excluded.working_share,
+ host_reward_usd_per_hour=excluded.host_reward_usd_per_hour,
+ display_price_usd_per_hour=excluded.display_price_usd_per_hour,
+ running_hosts=excluded.running_hosts,queued_hosts=excluded.queued_hosts,queued_jobs=excluded.queued_jobs
+"""
+
 
 def price_bands(rows: list[dict]) -> dict:
     """Cent-wide price bands preserve the historical price/occupancy curve."""
@@ -267,6 +294,15 @@ def collect() -> None:
                     "date": salad_monitor["date"], "captured_at": salad_monitor["captured_at"],
                     "data_json": json.dumps(salad_monitor["by_model"], separators=(",", ":")),
                 }))
+            nosana_row = conn.execute("SELECT captured_at,data_json FROM nosana_snapshots ORDER BY slot_at DESC LIMIT 1").fetchone()
+            if nosana_row:
+                statements.append(d1_payload(NOSANA_SNAPSHOT_SQL, {
+                    "slot_at": slot, "captured_at": nosana_row["captured_at"], "data_json": nosana_row["data_json"],
+                }))
+                statements.append({"sql": "DELETE FROM cloud_nosana_daily WHERE date=?", "params": [slot[:10]]})
+                statements.append({"sql": NOSANA_DAILY_SQL, "params": day_bounds(slot)})
+                snapshot_cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).isoformat(timespec="seconds").replace("+00:00", "Z")
+                statements.append({"sql": "DELETE FROM cloud_nosana_snapshots WHERE slot_at<?", "params": [snapshot_cutoff]})
         statements.append(d1_payload(RUN_SQL, {
             "slot_at": slot, "started_at": started_at,
             "finished_at": monitor.utc_now(), "success": int(bool(outcome["snapshot_id"])),

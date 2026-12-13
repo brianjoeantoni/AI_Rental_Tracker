@@ -102,6 +102,7 @@ class CloudStorageTests(unittest.TestCase):
             "NVIDIA GeForce RTX 4090": {"on_demand": {"mean": 0.28, "median": 0.28, "orders": 2, "gpus": 2}},
         }}
         salad = {"RTX 5070 Ti": {"mean": 0.098, "top25_mean": 0.104}}
+        nosana = {"captured_at": slot, "markets": [{"market_address": "premium", "pool": "nvidia-5070", "tier": "PREMIUM", "name": "NVIDIA 5070", "host_reward_usd_per_hour": 0.1364, "display_price_usd_per_hour": 0.15004, "network_fee_percent": 10, "running_hosts": 15, "queued_hosts": 10, "active_hosts": 25, "working_share": 0.6, "queued_jobs": 0}]}
         responses = {collect.monitor.MARKET_URL: market, collect.monitor.ACTIVE_URL: active}
 
         def local_batch(statements):
@@ -114,6 +115,7 @@ class CloudStorageTests(unittest.TestCase):
         with patch.dict(os.environ, {"CAPTURE_SLOT": slot}), \
              patch.object(collect.monitor, "fetch_json", side_effect=lambda url: responses[url]), \
              patch.object(collect.monitor, "fetch_salad_monitor", return_value=salad) as salad_fetch, \
+             patch.object(collect.monitor.nosana, "collect_markets", return_value=(nosana, [])), \
              patch.object(collect, "salad_sample_exists", side_effect=lambda date: self.conn.execute(
                  "SELECT 1 FROM cloud_salad_monitor_daily WHERE date=?", (date,)).fetchone() is not None), \
              patch.object(collect, "d1_batch", side_effect=local_batch):
@@ -135,6 +137,8 @@ class CloudStorageTests(unittest.TestCase):
         earnings = self.conn.execute("SELECT competitive_gross_per_hour, competitive_samples, competitive_33_gross_per_hour, competitive_33_samples, competitive_50_gross_per_hour, competitive_50_samples FROM cloud_model_daily WHERE model='RTX 5070 Ti'").fetchone()
         self.assertEqual(earnings, (0.18, 1, 0.18, 1, 0.18, 1))
         self.assertEqual(json.loads(self.conn.execute("SELECT data_json FROM cloud_salad_monitor_daily").fetchone()[0]), salad)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_nosana_snapshots").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("SELECT samples,working_share,host_reward_usd_per_hour FROM cloud_nosana_daily").fetchone(), (1, 0.6, 0.1364))
 
     def test_model_stats_excludes_mixed_and_laptop_hosts(self) -> None:
         def server(server_id, names, rented):

@@ -81,6 +81,26 @@ export async function onRequest(context) {
       return json({ days, model, points: result.results });
     }
 
+    if (request.method === "GET" && route === "/api/nosana-latest") {
+      const row = await db.prepare("SELECT slot_at,captured_at,data_json FROM cloud_nosana_snapshots ORDER BY slot_at DESC LIMIT 1").first();
+      return json(row ? { slot_at: row.slot_at, captured_at: row.captured_at, markets: JSON.parse(row.data_json) }
+        : { slot_at: null, captured_at: null, markets: [] });
+    }
+
+    if (request.method === "GET" && route === "/api/nosana-history") {
+      const rawDays = Number(url.searchParams.get("days") || 30);
+      const pool = url.searchParams.get("pool") || "nvidia-5070";
+      if (!Number.isInteger(rawDays) || !/^nvidia-(?:30(?:60|70|80|90)|40(?:60|70|80|90)|50(?:70|80|90))$/.test(pool)) {
+        return json({ error: "invalid days or pool" }, 400);
+      }
+      const days = Math.max(1, Math.min(1825, rawDays));
+      const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
+      const result = await db.prepare(
+        "SELECT date,pool,tier,samples,working_share,host_reward_usd_per_hour,display_price_usd_per_hour,running_hosts,queued_hosts,queued_jobs FROM cloud_nosana_daily WHERE pool=? AND date>=? ORDER BY date,tier"
+      ).bind(pool, cutoff).all();
+      return json({ days, pool, points: result.results });
+    }
+
     if (request.method === "GET" && (route === "/api/servers" || route === "/api/export.csv")) {
       const result = await db.prepare(
         "SELECT s.captured_at, d.rows_json FROM cloud_recent_servers d JOIN cloud_snapshots s ON s.slot_at=d.slot_at ORDER BY s.captured_at DESC LIMIT 1",
