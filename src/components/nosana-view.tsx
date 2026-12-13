@@ -33,7 +33,7 @@ const fmtMoney = (value: number | null) =>
 const fmtPercent = (value: number | null) =>
   value == null ? "—" : `${(value * 100).toFixed(1)}%`;
 
-function HistoryChart({
+export function NosanaHistoryChart({
   points,
   measure,
 }: {
@@ -52,9 +52,18 @@ function HistoryChart({
             : point[measure];
       dates.set(point.date, row);
     }
-    return [...dates.values()].sort((a, b) =>
+    const sorted = [...dates.values()].sort((a, b) =>
       String(a.date).localeCompare(String(b.date)),
     );
+    if (!sorted.length) return sorted;
+    const filled: typeof sorted = [];
+    for (let day = new Date(`${sorted[0].date}T00:00:00Z`);
+      day <= new Date(`${sorted[sorted.length - 1].date}T00:00:00Z`);
+      day.setUTCDate(day.getUTCDate() + 1)) {
+      const date = day.toISOString().slice(0, 10);
+      filled.push(dates.get(date) ?? { date, premium: null, community: null });
+    }
+    return filled;
   }, [points, measure]);
   if (!rows.length)
     return (
@@ -63,7 +72,12 @@ function HistoryChart({
       </div>
     );
   return (
-    <div className="h-64 w-full">
+    <div className="w-full space-y-2">
+      <div className="flex gap-4 text-xs text-muted-foreground">
+        <span><span className="text-chart-1">●</span> Premium</span>
+        <span><span className="text-chart-3">●</span> Community</span>
+      </div>
+      <div className="h-60 w-full">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart
           data={rows}
@@ -131,6 +145,7 @@ function HistoryChart({
           />
         </LineChart>
       </ResponsiveContainer>
+      </div>
     </div>
   );
 }
@@ -331,7 +346,7 @@ export function NosanaView() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <HistoryChart points={history} measure="working_share" />
+            <NosanaHistoryChart points={history} measure="working_share" />
           </CardContent>
         </Card>
         <Card className="border-border bg-card shadow-none">
@@ -342,7 +357,7 @@ export function NosanaView() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <HistoryChart points={history} measure="host_reward_usd_per_hour" />
+            <NosanaHistoryChart points={history} measure="host_reward_usd_per_hour" />
           </CardContent>
         </Card>
         <Card className="border-border bg-card shadow-none xl:col-span-2">
@@ -354,7 +369,7 @@ export function NosanaView() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <HistoryChart points={history} measure="queued_jobs" />
+            <NosanaHistoryChart points={history} measure="queued_jobs" />
           </CardContent>
         </Card>
       </div>

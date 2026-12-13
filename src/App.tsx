@@ -32,6 +32,7 @@ import {
   api,
   type Cohort,
   type ModelHistoryPoint,
+  type NosanaHistoryPoint,
   type PrlObservation,
   type SaladHistoryPoint,
   type Server,
@@ -67,7 +68,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ModeToggle } from "@/components/mode-toggle";
-import { NosanaView } from "@/components/nosana-view";
+import { NosanaHistoryChart, NosanaView } from "@/components/nosana-view";
 import {
   Sidebar,
   SidebarContent,
@@ -109,6 +110,12 @@ const localTime = (value: string | null | undefined) =>
 
 type View = "overview" | "listings" | "nosana" | "fork" | "method";
 type ListingFilter = "single-budget" | "single-all" | "all";
+
+function nosanaPoolForModel(model: string): string | null {
+  if (model === "RTX 5070 Ti") return "nvidia-5070";
+  const match = /^RTX (3060|3070|3080|3090|4060|4070|4080|4090|5070|5080|5090)$/.exec(model);
+  return match ? `nvidia-${match[1]}` : null;
+}
 
 function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -560,6 +567,8 @@ function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [modelHistory, setModelHistory] = useState<ModelHistoryPoint[]>([]);
   const [saladHistory, setSaladHistory] = useState<SaladHistoryPoint[]>([]);
+  const [nosanaHistory, setNosanaHistory] = useState<{ pool: string; period: number; points: NosanaHistoryPoint[] } | null>(null);
+  const [nosanaError, setNosanaError] = useState<string | null>(null);
   const [comparisonModelHistory, setComparisonModelHistory] = useState<ModelHistoryPoint[]>([]);
   const [comparisonSaladHistory, setComparisonSaladHistory] = useState<SaladHistoryPoint[]>([]);
   const [comparisonDays, setComparisonDays] = useState(7);
@@ -567,6 +576,7 @@ function App() {
   const [selectedModel, setSelectedModel] = useState(
     () => window.localStorage.getItem("rental-signal:model") ?? "RTX 5070 Ti",
   );
+  const nosanaPool = nosanaPoolForModel(selectedModel);
   const [forkDate, setForkDate] = useState(
     () => window.localStorage.getItem("rental-signal:fork-date") ?? "",
   );
@@ -627,6 +637,28 @@ function App() {
   }, [load]);
 
   useEffect(() => {
+    if (!nosanaPool) return;
+    let active = true;
+    const loadNosana = async () => {
+      try {
+        const result = await api.nosanaHistory(period, nosanaPool);
+        if (active) {
+          setNosanaHistory({ pool: nosanaPool, period, points: result.points });
+          setNosanaError(null);
+        }
+      } catch (reason) {
+        if (active) setNosanaError(reason instanceof Error ? reason.message : "Nosana history could not be loaded");
+      }
+    };
+    void loadNosana();
+    const timer = window.setInterval(() => void loadNosana(), 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [period, nosanaPool]);
+
+  useEffect(() => {
     window.localStorage.setItem("rental-signal:fork-date", forkDate);
     window.localStorage.setItem("rental-signal:fork-source", forkSource);
   }, [forkDate, forkSource]);
@@ -674,6 +706,7 @@ function App() {
   };
 
   const latest = summary?.latest;
+  const visibleNosanaHistory = nosanaHistory?.pool === nosanaPool && nosanaHistory.period === period ? nosanaHistory.points : [];
   const modelOptions = Object.keys(latest?.model_stats ?? {}).filter(
     (model) => /^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$/.test(model),
   );
@@ -1141,7 +1174,7 @@ function App() {
                     Time series
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Clore charts show the daily mean of saved snapshots (hourly going forward). Salad charts use one sample per UTC day; missing days remain gaps.
+                    Clore and Nosana charts show daily means of saved hourly snapshots. Salad uses one sample per UTC day; missing days remain gaps.
                   </p>
                 </div>
                 <div className="flex rounded-lg border border-border bg-muted p-1">
@@ -1199,6 +1232,32 @@ function App() {
                   </CardContent>
                 </Card>
               </div>
+              {nosanaPool ? (
+                <div className="space-y-3">
+                  <div className="grid gap-5 lg:grid-cols-2">
+                    <Card className="border-border bg-card shadow-none">
+                      <CardHeader>
+                        <CardTitle className="text-base text-foreground">Nosana working share · NVIDIA {nosanaPool.replace("nvidia-", "")}</CardTitle>
+                        <CardDescription className="text-xs text-muted-foreground">Premium and Community · running ÷ active hosts · daily mean</CardDescription>
+                      </CardHeader>
+                      <CardContent><NosanaHistoryChart points={visibleNosanaHistory} measure="working_share" /></CardContent>
+                    </Card>
+                    <Card className="border-border bg-card shadow-none">
+                      <CardHeader>
+                        <CardTitle className="text-base text-foreground">Nosana host reward · NVIDIA {nosanaPool.replace("nvidia-", "")}</CardTitle>
+                        <CardDescription className="text-xs text-muted-foreground">Premium and Community · USD per running hour · daily mean</CardDescription>
+                      </CardHeader>
+                      <CardContent><NosanaHistoryChart points={visibleNosanaHistory} measure="host_reward_usd_per_hour" /></CardContent>
+                    </Card>
+                  </div>
+                  {nosanaError && <p className="text-xs text-warning">Nosana history: {nosanaError}</p>}
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Nosana groups {selectedModel} under its NVIDIA {nosanaPool.replace("nvidia-", "")} pool. Working share covers active hosts at sampled instants, not a particular host’s paid-hour utilization. Published reward applies only while running; see the Nosana tab for market prices, fees, queued jobs, and details.
+                  </p>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No verified Nosana pool mapping for {selectedModel}. Choose a base RTX model or RTX 5070 Ti to compare Nosana here.</p>
+              )}
               <Card className="border-border bg-card shadow-none">
                 <CardHeader className="gap-3 sm:flex sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1">
