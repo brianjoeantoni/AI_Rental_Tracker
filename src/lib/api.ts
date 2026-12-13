@@ -143,6 +143,7 @@ export type NosanaHistoryPoint = {
   samples: number;
   working_share: number | null;
   host_reward_usd_per_hour: number | null;
+  active_host_gross_proxy_per_hour: number | null;
   display_price_usd_per_hour: number | null;
   running_hosts: number | null;
   queued_hosts: number | null;

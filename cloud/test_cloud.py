@@ -77,6 +77,20 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual(bands["18"], {"servers": 2, "gpus": 3, "rented_gpus": 2})
         self.assertEqual(bands["unknown"]["rented_gpus"], 0)
 
+    def test_nosana_proxy_averages_hourly_products(self) -> None:
+        for hour, reward, share in ((0, 0.10, 0.20), (1, 0.20, 0.80)):
+            slot = f"2026-12-13T{hour:02d}:02:00Z"
+            market = {"pool": "nvidia-5070", "tier": "COMMUNITY",
+                      "host_reward_usd_per_hour": reward, "working_share": share}
+            payload = {"slot_at": slot, "captured_at": slot,
+                       "data_json": json.dumps([market])}
+            self.conn.execute(collect.NOSANA_SNAPSHOT_SQL,
+                              d1_payload(collect.NOSANA_SNAPSHOT_SQL, payload)["params"])
+        self.conn.execute(collect.NOSANA_DAILY_SQL, day_bounds(slot))
+        row = self.conn.execute("SELECT samples,active_host_gross_proxy_per_hour FROM cloud_nosana_daily").fetchone()
+        self.assertEqual(row[0], 2)
+        self.assertAlmostEqual(row[1], 0.09)
+
     def test_salad_monitor_keeps_one_sample_per_day(self) -> None:
         payload = {"date": "2026-12-02", "captured_at": "2026-12-02T00:01:00Z", "data_json": '{"RTX 5070 Ti":{"mean":0.098}}'}
         self.conn.execute(SALAD_MONITOR_SQL, d1_payload(SALAD_MONITOR_SQL, payload)["params"])
@@ -139,6 +153,7 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual(json.loads(self.conn.execute("SELECT data_json FROM cloud_salad_monitor_daily").fetchone()[0]), salad)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_nosana_snapshots").fetchone()[0], 1)
         self.assertEqual(self.conn.execute("SELECT samples,working_share,host_reward_usd_per_hour FROM cloud_nosana_daily").fetchone(), (1, 0.6, 0.1364))
+        self.assertAlmostEqual(self.conn.execute("SELECT active_host_gross_proxy_per_hour FROM cloud_nosana_daily").fetchone()[0], 0.08184)
 
     def test_model_stats_excludes_mixed_and_laptop_hosts(self) -> None:
         def server(server_id, names, rented):

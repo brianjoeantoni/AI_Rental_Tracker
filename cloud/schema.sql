@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS cloud_nosana_daily (
   samples INTEGER NOT NULL,
   working_share REAL,
   host_reward_usd_per_hour REAL,
+  active_host_gross_proxy_per_hour REAL,
   display_price_usd_per_hour REAL,
   running_hosts REAL,
   queued_hosts REAL,

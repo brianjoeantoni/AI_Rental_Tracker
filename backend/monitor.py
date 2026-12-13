@@ -460,7 +460,13 @@ def nosana_history(conn: sqlite3.Connection, days: int, pool: str) -> list[dict]
     def average(items: list[dict], key: str) -> float | None:
         values = [item[key] for item in items if isinstance(item.get(key), (int, float))]
         return sum(values) / len(values) if values else None
+    def active_host_proxy(items: list[dict]) -> float | None:
+        values = [item["host_reward_usd_per_hour"] * item["working_share"] for item in items
+                  if isinstance(item.get("host_reward_usd_per_hour"), (int, float))
+                  and isinstance(item.get("working_share"), (int, float))]
+        return sum(values) / len(values) if values else None
     return [{"date": date, "pool": pool, "tier": tier, "samples": len(items),
+             "active_host_gross_proxy_per_hour": active_host_proxy(items),
              **{key: average(items, key) for key in ("working_share", "host_reward_usd_per_hour", "display_price_usd_per_hour", "running_hosts", "queued_hosts", "queued_jobs")}}
             for (date, tier), items in sorted(grouped.items())]
 

@@ -205,10 +205,11 @@ ON CONFLICT(slot_at) DO UPDATE SET captured_at=excluded.captured_at,data_json=ex
 
 NOSANA_DAILY_SQL = """
 INSERT INTO cloud_nosana_daily
-(date,pool,tier,samples,working_share,host_reward_usd_per_hour,display_price_usd_per_hour,running_hosts,queued_hosts,queued_jobs)
+(date,pool,tier,samples,working_share,host_reward_usd_per_hour,active_host_gross_proxy_per_hour,display_price_usd_per_hour,running_hosts,queued_hosts,queued_jobs)
 SELECT substr(s.slot_at,1,10),json_extract(j.value,'$.pool'),json_extract(j.value,'$.tier'),COUNT(*),
  AVG(json_extract(j.value,'$.working_share')),
  AVG(json_extract(j.value,'$.host_reward_usd_per_hour')),
+ AVG(json_extract(j.value,'$.host_reward_usd_per_hour') * json_extract(j.value,'$.working_share')),
  AVG(json_extract(j.value,'$.display_price_usd_per_hour')),
  AVG(json_extract(j.value,'$.running_hosts')),
  AVG(json_extract(j.value,'$.queued_hosts')),
@@ -219,6 +220,7 @@ GROUP BY json_extract(j.value,'$.pool'),json_extract(j.value,'$.tier')
 ON CONFLICT(date,pool,tier) DO UPDATE SET
  samples=excluded.samples,working_share=excluded.working_share,
  host_reward_usd_per_hour=excluded.host_reward_usd_per_hour,
+ active_host_gross_proxy_per_hour=excluded.active_host_gross_proxy_per_hour,
  display_price_usd_per_hour=excluded.display_price_usd_per_hour,
  running_hosts=excluded.running_hosts,queued_hosts=excluded.queued_hosts,queued_jobs=excluded.queued_jobs
 """

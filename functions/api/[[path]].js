@@ -96,7 +96,7 @@ export async function onRequest(context) {
       const days = Math.max(1, Math.min(1825, rawDays));
       const cutoff = new Date(Date.now() - days * 86400_000).toISOString().slice(0, 10);
       const result = await db.prepare(
-        "SELECT date,pool,tier,samples,working_share,host_reward_usd_per_hour,display_price_usd_per_hour,running_hosts,queued_hosts,queued_jobs FROM cloud_nosana_daily WHERE pool=? AND date>=? ORDER BY date,tier"
+        "SELECT date,pool,tier,samples,working_share,host_reward_usd_per_hour,active_host_gross_proxy_per_hour,display_price_usd_per_hour,running_hosts,queued_hosts,queued_jobs FROM cloud_nosana_daily WHERE pool=? AND date>=? ORDER BY date,tier"
       ).bind(pool, cutoff).all();
       return json({ days, pool, points: result.results });
     }

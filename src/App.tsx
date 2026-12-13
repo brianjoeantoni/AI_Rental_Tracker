@@ -409,12 +409,14 @@ function SaladEarningsChart({ points }: { points: SaladHistoryPoint[] }) {
 function EarningsComparisonChart({
   clore,
   salad,
+  nosana,
   days,
   asOf,
   cloreCutoff,
 }: {
   clore: ModelHistoryPoint[];
   salad: SaladHistoryPoint[];
+  nosana: NosanaHistoryPoint[];
   days: number;
   asOf: number;
   cloreCutoff: CloreCutoff;
@@ -423,6 +425,7 @@ function EarningsComparisonChart({
   const cloreSamplesKey = cloreCutoff === 25 ? "competitive_samples" : cloreCutoff === 33 ? "competitive_33_samples" : "competitive_50_samples";
   const cloreByDay = new Map(clore.map((point) => [point.date, point]));
   const saladByDay = new Map(salad.map((point) => [point.date, point]));
+  const nosanaByDay = new Map(nosana.map((point) => [`${point.date}:${point.tier}`, point]));
   const today = new Date(asOf);
   today.setUTCHours(0, 0, 0, 0);
   const data = Array.from({ length: days }, (_, index) => {
@@ -434,23 +437,29 @@ function EarningsComparisonChart({
       clore: cloreByDay.get(date)?.[cloreGrossKey] ?? null,
       cloreSamples: cloreByDay.get(date)?.[cloreSamplesKey] ?? 0,
       salad: saladByDay.get(date)?.mean ?? null,
+      nosanaPremium: nosanaByDay.get(`${date}:PREMIUM`)?.active_host_gross_proxy_per_hour ?? null,
+      nosanaCommunity: nosanaByDay.get(`${date}:COMMUNITY`)?.active_host_gross_proxy_per_hour ?? null,
     };
   });
-  const mean = (key: "clore" | "salad") => {
+  const mean = (key: "clore" | "salad" | "nosanaPremium" | "nosanaCommunity") => {
     const values = data.map((point) => point[key]).filter((value): value is number => value != null);
     return { value: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, count: values.length };
   };
   const cloreMean = mean("clore");
   const saladMean = mean("salad");
+  const nosanaPremiumMean = mean("nosanaPremium");
+  const nosanaCommunityMean = mean("nosanaCommunity");
   const cloreSamples = data.reduce((total, point) => total + point.cloreSamples, 0);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
         <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore estimate · lowest {cloreCutoffLabel(cloreCutoff)} <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr · {cloreSamples} hourly samples across {cloreMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-5">●</span> Salad network average <strong className="text-foreground">{money(saladMean.value, 4)}</strong>/hr · {saladMean.count}/{days} days</span>
+        <span className="text-muted-foreground"><span className="text-chart-2">●</span> Nosana Premium active-host proxy <strong className="text-foreground">{money(nosanaPremiumMean.value, 4)}</strong>/hr · {nosanaPremiumMean.count}/{days} days</span>
+        <span className="text-muted-foreground"><span className="text-chart-3">●</span> Nosana Community active-host proxy <strong className="text-foreground">{money(nosanaCommunityMean.value, 4)}</strong>/hr · {nosanaCommunityMean.count}/{days} days</span>
       </div>
-      {cloreMean.count + saladMean.count === 0 ? (
-        <EmptyChart message="The earnings comparison starts with the next Clore capture and the daily Salad sample." />
+      {cloreMean.count + saladMean.count + nosanaPremiumMean.count + nosanaCommunityMean.count === 0 ? (
+        <EmptyChart message="The comparison begins as Clore, Salad, and Nosana samples accumulate." />
       ) : (
         <div className="h-[300px] w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -458,9 +467,11 @@ function EarningsComparisonChart({
               <CartesianGrid stroke="var(--border)" strokeDasharray="4 5" vertical={false} />
               <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={24} />
               <YAxis domain={[0, "auto"]} tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(value: number) => `$${value.toFixed(2)}`} />
-              <ChartTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }} formatter={(value, name) => [money(Number(value), 4), name === "clore" ? `Clore estimated gross · lowest ${cloreCutoffLabel(cloreCutoff)}` : "Salad network average"]} />
+              <ChartTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }} formatter={(value, name) => [money(Number(value), 4), name === "clore" ? `Clore estimated gross · lowest ${cloreCutoffLabel(cloreCutoff)}` : name === "salad" ? "Salad network average" : name === "nosanaPremium" ? "Nosana Premium active-host proxy" : "Nosana Community active-host proxy"]} />
               <Line type="monotone" dataKey="clore" stroke="var(--chart-1)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
               <Line type="monotone" dataKey="salad" stroke="var(--chart-5)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+              <Line type="monotone" dataKey="nosanaPremium" stroke="var(--chart-2)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+              <Line type="monotone" dataKey="nosanaCommunity" stroke="var(--chart-3)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -641,7 +652,7 @@ function App() {
     let active = true;
     const loadNosana = async () => {
       try {
-        const result = await api.nosanaHistory(period, nosanaPool);
+        const result = await api.nosanaHistory(Math.max(period, 30), nosanaPool);
         if (active) {
           setNosanaHistory({ pool: nosanaPool, period, points: result.points });
           setNosanaError(null);
@@ -706,7 +717,9 @@ function App() {
   };
 
   const latest = summary?.latest;
-  const visibleNosanaHistory = nosanaHistory?.pool === nosanaPool && nosanaHistory.period === period ? nosanaHistory.points : [];
+  const comparisonNosanaHistory = nosanaHistory?.pool === nosanaPool && nosanaHistory.period === period ? nosanaHistory.points : [];
+  const nosanaPeriodCutoff = checkedAt ? new Date(checkedAt - period * 86400_000).toISOString().slice(0, 10) : "";
+  const visibleNosanaHistory = comparisonNosanaHistory.filter((point) => point.date >= nosanaPeriodCutoff);
   const modelOptions = Object.keys(latest?.model_stats ?? {}).filter(
     (model) => /^RTX [3-9]0(?:50|60|70|80|90)(?: Ti(?: SUPER)?| SUPER| D(?: v2)?)?$/.test(model),
   );
@@ -1263,7 +1276,7 @@ function App() {
                   <div className="space-y-1">
                     <CardTitle className="text-base text-foreground">Estimated gross earnings · {selectedModel}</CardTitle>
                     <CardDescription className="text-xs text-muted-foreground">
-                      USD per GPU-hour · Clore idle listings count as zero · before power and fees
+                      USD per GPU-hour · Clore idle listings count as zero · before power and hardware costs
                     </CardDescription>
                   </div>
                   <Tabs value={String(comparisonDays)} onValueChange={(value) => setComparisonDays(Number(value))} className="w-fit shrink-0">
@@ -1285,9 +1298,9 @@ function App() {
                       </TabsList>
                     </Tabs>
                   </div>
-                  <EarningsComparisonChart clore={comparisonModelHistory} salad={comparisonSaladHistory} days={comparisonDays} asOf={checkedAt} cloreCutoff={cloreCutoff} />
+                  <EarningsComparisonChart clore={comparisonModelHistory} salad={comparisonSaladHistory} nosana={comparisonNosanaHistory} days={comparisonDays} asOf={checkedAt} cloreCutoff={cloreCutoff} />
                   <p className="text-xs leading-5 text-muted-foreground">
-                    Clore is a posted-price estimate for the selected lowest-price cohort of single GPU listings. The 33.3% and 50% histories begin with the updated collector; earlier days remain gaps. Salad is a daily Network Monitor sample across Chefs, with an unpublished exact idle-hour denominator. Neither line is your actual host payout; today’s points are provisional. See Methodology for the calculation.
+                    Clore is a posted-price estimate for the selected lowest-price cohort of single GPU listings, before platform fees. The 33.3% and 50% histories begin with the updated collector. Salad is a daily Network Monitor sample across Chefs, with an unpublished exact idle-hour denominator. Nosana is the hourly host reward after its network fee × running / (running + queued hosts), averaged by UTC day for Premium and Community separately. That denominator excludes offline or unlisted hosts and can overstate a new host’s paid hours. These lines use different populations and are estimates, not your actual payout; today’s points are provisional. See Methodology for the calculations.
                   </p>
                 </CardContent>
               </Card>
@@ -1831,7 +1844,7 @@ function App() {
                   <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                     <p>Each hour, we record published host reward and market price, running hosts, queued available hosts, and queued jobs for desktop RTX 30/40/50 pools. Premium and Community markets remain separate. The RTX 5070 pool includes 5070 Ti hosts.</p>
                     <p>Working share is running ÷ (running + queued hosts), averaged across saved hourly samples for each UTC day. The market list’s available/total fraction uses queued hosts over active hosts, so one minus that fraction matches the instantaneous working share. Idle or offline registrations are outside this denominator. A queued job signals demand pressure, not a guaranteed amount of future paid work.</p>
-                    <p>Published host reward applies only while a job runs. It is not a host’s audited payout per calendar hour. The Nosana charts do not estimate one host’s long-run utilization or merge market prices with Clore and Salad earnings.</p>
+                    <p>Published host reward applies only while a job runs. Our active-host gross proxy multiplies that reward by each hourly working share, then averages those products by UTC day. The reward is after Nosana’s network fee but before electricity and hardware costs. The proxy excludes offline or unlisted hosts and cannot forecast one host’s paid-hour utilization.</p>
                     <SourceLink href="https://explore.nosana.com/markets">Nosana Explore</SourceLink>
                   </CardContent>
                 </Card>
@@ -1851,7 +1864,10 @@ function App() {
                     <strong className="text-foreground">Salad network average:</strong> One daily reading of the Network Monitor’s average across Chefs with this GPU. Salad says spending more hours Chopping raises earnings and that waiting between jobs is normal, which supports idle time while online affecting this rate. Its exact averaging denominator is not published. Salad’s separate seven-day earnings page explicitly includes waiting hours; this chart currently uses the Network Monitor. Neither figure counts hours when your machine is offline.
                   </p>
                   <p>
-                    The 3/7/30-day buttons average available daily points separately for each platform, rather than claiming audited earnings for that period. Missing days are excluded and the current UTC day is incomplete. The two series have different evidence quality.
+                    <strong className="text-foreground">Nosana active-host proxy:</strong> For each hourly Premium or Community market snapshot, multiply the published host reward per running hour by running hosts ÷ (running + queued hosts). The daily point averages those hourly products. A queued host counts as zero for that instant. The calculation assumes active hosts share work in proportion to the sampled running fraction; queue position, job duration, hardware requirements, host eligibility, and offline time can make one host’s results differ substantially.
+                  </p>
+                  <p>
+                    The 3/7/30-day buttons average available daily points separately for each series. Missing days are excluded and the current UTC day is incomplete. These series use different populations and are not audited host earnings.
                   </p>
                 </CardContent>
               </Card>
