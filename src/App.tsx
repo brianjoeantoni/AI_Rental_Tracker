@@ -438,18 +438,20 @@ function EarningsComparisonChart({
     const date = day.toISOString().slice(0, 10);
     return {
       date,
-      clore: cloreByDay.get(date)?.[cloreGrossKey] ?? null,
+      clore: afterCloreFee(cloreByDay.get(date)?.[cloreGrossKey]),
+      cloreGross: cloreByDay.get(date)?.[cloreGrossKey] ?? null,
       cloreSamples: cloreByDay.get(date)?.[cloreSamplesKey] ?? 0,
       salad: saladByDay.get(date)?.mean ?? null,
       nosanaPremium: nosanaByDay.get(`${date}:PREMIUM`)?.active_host_gross_proxy_per_hour ?? null,
       nosanaCommunity: nosanaByDay.get(`${date}:COMMUNITY`)?.active_host_gross_proxy_per_hour ?? null,
     };
   });
-  const mean = (key: "clore" | "salad" | "nosanaPremium" | "nosanaCommunity") => {
+  const mean = (key: "clore" | "cloreGross" | "salad" | "nosanaPremium" | "nosanaCommunity") => {
     const values = data.map((point) => point[key]).filter((value): value is number => value != null);
     return { value: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null, count: values.length };
   };
   const cloreMean = mean("clore");
+  const cloreGrossMean = mean("cloreGross");
   const saladMean = mean("salad");
   const nosanaPremiumMean = mean("nosanaPremium");
   const nosanaCommunityMean = mean("nosanaCommunity");
@@ -457,7 +459,7 @@ function EarningsComparisonChart({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore estimate · lowest {cloreCutoffLabel(cloreCutoff)} <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr · {cloreSamples} captures across {cloreMean.count}/{days} days</span>
+        <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore after assumed 20% fee · lowest {cloreCutoffLabel(cloreCutoff)} <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr <span className="text-xs">(gross {money(cloreGrossMean.value, 4)}/hr)</span> · {cloreSamples} captures across {cloreMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-5">●</span> Salad network average <strong className="text-foreground">{money(saladMean.value, 4)}</strong>/hr · {saladMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-2">●</span> Nosana Premium active-host proxy <strong className="text-foreground">{money(nosanaPremiumMean.value, 4)}</strong>/hr · {nosanaPremiumMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-3">●</span> Nosana Community active-host proxy <strong className="text-foreground">{money(nosanaCommunityMean.value, 4)}</strong>/hr · {nosanaCommunityMean.count}/{days} days</span>
@@ -471,7 +473,7 @@ function EarningsComparisonChart({
               <CartesianGrid stroke="var(--border)" strokeDasharray="4 5" vertical={false} />
               <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(date: string) => days > 365 ? date.slice(2, 7) : date.slice(5)} minTickGap={24} />
               <YAxis domain={[0, "auto"]} tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(value: number) => `$${value.toFixed(2)}`} />
-              <ChartTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }} formatter={(value, name) => [money(Number(value), 4), name === "clore" ? `Clore estimated gross · lowest ${cloreCutoffLabel(cloreCutoff)}` : name === "salad" ? "Salad network average" : name === "nosanaPremium" ? "Nosana Premium active-host proxy" : "Nosana Community active-host proxy"]} />
+              <ChartTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }} formatter={(value, name) => [name === "clore" ? `${money(Number(value), 4)} (gross ${money(Number(value) / (1 - CLORE_HOST_FEE_ASSUMPTION), 4)})` : money(Number(value), 4), name === "clore" ? `Clore after assumed 20% fee · lowest ${cloreCutoffLabel(cloreCutoff)}` : name === "salad" ? "Salad network average" : name === "nosanaPremium" ? "Nosana Premium active-host proxy" : "Nosana Community active-host proxy"]} />
               <Line type="monotone" dataKey="clore" stroke="var(--chart-1)" strokeWidth={2.5} dot={days <= 30 ? { r: 3 } : false} connectNulls={false} />
               <Line type="monotone" dataKey="salad" stroke="var(--chart-5)" strokeWidth={2.5} dot={days <= 30 ? { r: 3 } : false} connectNulls={false} />
               <Line type="monotone" dataKey="nosanaPremium" stroke="var(--chart-2)" strokeWidth={2.5} dot={days <= 30 ? { r: 3 } : false} connectNulls={false} />
@@ -1311,9 +1313,9 @@ function App() {
               <Card className="border-border bg-card shadow-none">
                 <CardHeader className="gap-3 sm:flex sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1">
-                    <CardTitle className="text-base text-foreground">Estimated gross earnings · {selectedModel}</CardTitle>
+                    <CardTitle className="text-base text-foreground">Estimated earnings comparison · {selectedModel}</CardTitle>
                     <CardDescription className="text-xs text-muted-foreground">
-                      USD per GPU-hour · Clore idle listings count as zero · before power and hardware costs
+                      USD per GPU-hour · Clore after assumed 20% host fee · before power and hardware costs
                     </CardDescription>
                   </div>
                   <Tabs value={comparisonSelection} onValueChange={setComparisonSelection} className="w-fit shrink-0">
@@ -1337,7 +1339,7 @@ function App() {
                   </div>
                   <EarningsComparisonChart clore={comparisonModelHistory} salad={comparisonSaladHistory} nosana={comparisonNosanaHistory} days={comparisonDays} asOf={checkedAt} cloreCutoff={cloreCutoff} />
                   <p className="text-xs leading-5 text-muted-foreground">
-                    Clore is a posted-price estimate for the selected lowest-price cohort of single GPU listings, before platform fees. The 33.3% and 50% histories begin with the updated collector. Salad is a daily Network Monitor sample across Chefs, with an unpublished exact idle-hour denominator. Nosana is the published hourly host reward after its network fee × running / (running + queued hosts), averaged by UTC day for Premium and Community separately. That denominator excludes offline or unlisted hosts and can overstate a new host’s paid hours. These lines use different populations and are estimates, not your actual payout; today’s points are provisional. See Methodology for the calculations.
+                    Clore starts with a posted-price estimate for the selected lowest-price cohort of single GPU listings, then applies an assumed 20% host fee for this chart; gross remains in the legend and tooltip. The 33.3% and 50% histories begin with the updated collector. Salad is a daily Network Monitor sample across Chefs, with an unpublished exact idle-hour denominator. Nosana is the published hourly host reward after its network fee × running / (running + queued hosts), averaged by UTC day for Premium and Community separately. That denominator excludes offline or unlisted hosts and can overstate a new host’s paid hours. These lines use different populations and are estimates, not your actual payout; today’s points are provisional. See Methodology for the calculations.
                   </p>
                 </CardContent>
               </Card>
@@ -2101,7 +2103,7 @@ function App() {
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                   <p>
-                    <strong className="text-foreground">Clore estimate:</strong> For each capture and GPU model, sort priced single GPU listings by posted on-demand USD/GPU-hour. Select the lowest 25%, 33.3%, or 50% by the corresponding ranked ask, including ties at the cutoff. Add each rented listing’s posted hourly ask and zero for each available listing, then divide by the number of kept listings. The daily point averages those captured values. This is gross before platform fees, electricity, and hardware costs.
+                    <strong className="text-foreground">Clore estimate:</strong> For each capture and GPU model, sort priced single GPU listings by posted on-demand USD/GPU-hour. Select the lowest 25%, 33.3%, or 50% by the corresponding ranked ask, including ties at the cutoff. Add each rented listing’s posted hourly ask and zero for each available listing, then divide by the number of kept listings. The daily point averages those captured gross values. The comparison chart displays 80% of each gross point as an assumed 20% host-fee scenario; the legend and tooltip also show gross. Stored history remains gross. Actual fees depend on payment method and host settings. Electricity and hardware costs are excluded.
                   </p>
                   <p>
                     The low-price cohorts change with the market. Listed asks may differ from contract prices; server specifications, spot rentals, downtime, and unlisted machines are not controlled. The 25% series retains its existing history; the 33.3% and 50% series begin with newly captured data, so earlier days show gaps. A market cohort is not a forecast for one host.
