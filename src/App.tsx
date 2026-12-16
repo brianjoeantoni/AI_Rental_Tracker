@@ -1623,7 +1623,6 @@ function App() {
                             <TableHead className="text-right">Est. after 20% fee total</TableHead>
                             <TableHead className="text-right">After fee / listed hr</TableHead>
                             <TableHead className="text-right">Rented samples</TableHead>
-                            <TableHead className="text-right">Priced listed hours</TableHead>
                             <TableHead>Last seen</TableHead>
                             <TableHead>Configurations</TableHead>
                           </TableRow>
@@ -1647,7 +1646,6 @@ function App() {
                                 <span className="block text-xs text-muted-foreground">Gross {money(server.average_gross_per_listed_hour, 4)}</span>
                               </TableCell>
                               <TableCell className="text-right tabular-nums">{server.rented_samples}/{server.listed_samples} · {percent(server.sampled_rented_share)}</TableCell>
-                              <TableCell className="text-right tabular-nums">{(server.priced_samples * 0.5).toFixed(1)}</TableCell>
                               <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{server.last_seen.slice(0, 10)}</TableCell>
                               <TableCell>
                                 <button type="button" aria-expanded={expandedServerId === server.server_id} className="text-xs text-info hover:underline" onClick={() => setExpandedServerId(expandedServerId === server.server_id ? null : server.server_id)}>
@@ -1656,7 +1654,7 @@ function App() {
                               </TableCell>
                             </TableRow>
                             {expandedServerId === server.server_id && <TableRow>
-                              <TableCell colSpan={9} className="bg-muted/40">
+                              <TableCell colSpan={8} className="bg-muted/40">
                                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                                   {server.configurations.map((config) => <div key={`${config.model}:${config.gpu_count}`} className="rounded-lg border border-border bg-card p-3 text-xs leading-5">
                                     <strong className="text-foreground">{config.gpu_count}× {config.model}</strong>
