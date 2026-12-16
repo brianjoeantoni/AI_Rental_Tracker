@@ -108,7 +108,7 @@ const localTime = (value: string | null | undefined) =>
       }).format(new Date(value)) + " ICT"
     : "—";
 
-type View = "overview" | "listings" | "nosana" | "fork" | "method";
+type View = "overview" | "listings" | "salad" | "nosana" | "fork" | "method";
 type ListingFilter = "single-budget" | "single-all" | "all";
 
 function nosanaPoolForModel(model: string): string | null {
@@ -843,7 +843,8 @@ function App() {
                 {(
                   [
                     ["overview", Activity, "Overview"],
-                    ["listings", HardDrive, "Marketplace"],
+                    ["listings", HardDrive, "Clore"],
+                    ["salad", TrendingUp, "Salad"],
                     ["nosana", Network, "Nosana"],
                     ["fork", TrendingUp, "Fork study"],
                     ["method", Info, "Methodology"],
@@ -906,7 +907,7 @@ function App() {
             <span className="text-muted-foreground">Research</span>
             <span className="text-muted-foreground">/</span>
             <span className="font-medium text-foreground">
-              {view === "nosana" ? "Nosana markets" : `${selectedModel} monitor`}
+              {view === "nosana" ? "Nosana markets" : view === "listings" ? "Clore marketplace" : view === "salad" ? "Salad Network Monitor" : `${selectedModel} monitor`}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -934,10 +935,10 @@ function App() {
                 intelligence
               </div>
               <h1 className="text-3xl font-semibold tracking-tight text-foreground md:text-[38px]">
-                {view === "nosana" ? "Nosana GPU market monitor" : "Desktop RTX market monitor"}
+                {view === "nosana" ? "Nosana GPU market monitor" : view === "listings" ? "Clore GPU marketplace" : view === "salad" ? "Salad Network Monitor" : "Desktop RTX market monitor"}
               </h1>
               <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-                {view === "nosana" ? "Track Premium and Community market prices, running hosts, and queued demand over time. These are market observations, not host payouts." : "Track selected-model occupancy, active rental prices, and Salad earnings over time. Numbers are observations, not guaranteed host returns."}
+                {view === "nosana" ? "Track Premium and Community market prices, running hosts, and queued demand over time. These are market observations, not host payouts." : view === "listings" ? "Inspect Clore listings, sampled occupancy, posted prices, and host specifications for the selected GPU." : view === "salad" ? "Follow Salad’s published Network Monitor readings and daily samples for the selected GPU." : "Track selected-model occupancy, active rental prices, and Salad earnings over time. Numbers are observations, not guaranteed host returns."}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1004,7 +1005,7 @@ function App() {
             </Alert>
           )}
 
-          {view !== "nosana" && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {view === "overview" && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {loading ? (
               Array.from({ length: 4 }).map((_, i) => (
                 <Skeleton key={i} className="h-36 bg-muted" />
@@ -1061,16 +1062,19 @@ function App() {
             className="w-full min-w-0"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-              <TabsList className="bg-popover p-1">
-                <TabsTrigger value="overview">Overview</TabsTrigger>
-                <TabsTrigger value="listings">Marketplace</TabsTrigger>
-                <TabsTrigger value="nosana">Nosana</TabsTrigger>
-                <TabsTrigger value="fork">Fork study</TabsTrigger>
-                <TabsTrigger value="method">Methodology</TabsTrigger>
-              </TabsList>
-              {view !== "nosana" && <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <div className="max-w-full overflow-x-auto">
+                <TabsList className="w-max bg-popover p-1">
+                  <TabsTrigger value="overview">Overview</TabsTrigger>
+                  <TabsTrigger value="listings">Clore</TabsTrigger>
+                  <TabsTrigger value="salad">Salad</TabsTrigger>
+                  <TabsTrigger value="nosana">Nosana</TabsTrigger>
+                  <TabsTrigger value="fork">Fork study</TabsTrigger>
+                  <TabsTrigger value="method">Methodology</TabsTrigger>
+                </TabsList>
+              </div>
+              {(view === "overview" || view === "listings" || view === "fork") && <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Clock3 className="size-3.5" /> {summary?.snapshot_count ?? 0}{" "}
-                snapshots saved
+                Clore snapshots saved
               </div>}
             </div>
 
@@ -1360,10 +1364,37 @@ function App() {
             </TabsContent>
 
             <TabsContent value="listings" className="min-w-0 space-y-5 pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-foreground">Clore trends · {selectedModel}</h2>
+                  <p className="text-xs text-muted-foreground">Daily means of saved marketplace snapshots; missing days remain gaps.</p>
+                </div>
+                <Tabs value={String(period)} onValueChange={(value) => setPeriod(Number(value))} className="w-fit">
+                  <TabsList className="bg-popover p-1" aria-label="Clore history period">
+                    {[7, 30, 90, 365, 1825].map((days) => <TabsTrigger key={days} value={String(days)}>{days === 1825 ? "5y" : days === 365 ? "1y" : `${days}d`}</TabsTrigger>)}
+                  </TabsList>
+                </Tabs>
+              </div>
+              <div className="grid gap-5 lg:grid-cols-2">
+                <Card className="border-border bg-card shadow-none">
+                  <CardHeader>
+                    <CardTitle className="text-base text-foreground">Sampled single GPU occupancy</CardTitle>
+                    <CardDescription className="text-xs text-muted-foreground">Listed GPUs rented at sampled instants · median price cohorts</CardDescription>
+                  </CardHeader>
+                  <CardContent><MedianOccupancyChart points={modelHistory} /></CardContent>
+                </Card>
+                <Card className="border-border bg-card shadow-none">
+                  <CardHeader>
+                    <CardTitle className="text-base text-foreground">Active order and posted prices</CardTitle>
+                    <CardDescription className="text-xs text-muted-foreground">USD per GPU-hour · active-order mean and single GPU median ask</CardDescription>
+                  </CardHeader>
+                  <CardContent><ForkPriceChart points={modelHistory} forkDate="" /></CardContent>
+                </Card>
+              </div>
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold text-foreground">
-                    Marketplace listings
+                    Marketplace listings · {selectedModel}
                   </h2>
                   <p className="text-xs text-muted-foreground">
                     Latest pure desktop {selectedModel} servers · sorted by posted
@@ -1544,6 +1575,63 @@ function App() {
                 free GPUs; one server can be partially rented. A posted price
                 may differ from the rate of an active spot order.
               </p>
+            </TabsContent>
+
+            <TabsContent value="salad" className="min-w-0 space-y-5 pt-5">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-foreground">Salad Network Monitor · {selectedModel}</h2>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Current published reading, sampled once per UTC day by this collector.
+                    {selectedSalad?.variant_names.length ? ` Salad groups ${selectedSalad.variant_names.join(", ")} in this class.` : ""}
+                  </p>
+                </div>
+                <Tabs value={String(period)} onValueChange={(value) => setPeriod(Number(value))} className="w-fit">
+                  <TabsList className="bg-popover p-1" aria-label="Salad history period">
+                    {[7, 30, 90, 365, 1825].map((days) => <TabsTrigger key={days} value={String(days)}>{days === 1825 ? "5y" : days === 365 ? "1y" : `${days}d`}</TabsTrigger>)}
+                  </TabsList>
+                </Tabs>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <StatCard icon={Coins} label="Network average" value={money(selectedSalad?.mean, 4)} detail="Published average USD per hour" accent="bg-purple/10 text-purple" />
+                <StatCard icon={TrendingUp} label="Top 25% average" value={money(selectedSalad?.top25_mean, 4)} detail="Published top-quarter USD per hour" accent="bg-info/10 text-info" />
+                <StatCard icon={Activity} label="Published rate range" value={selectedSalad?.min != null && selectedSalad?.max != null ? `${money(selectedSalad.min, 3)}–${money(selectedSalad.max, 3)}` : "—"} detail="USD per hour · source-reported range" accent="bg-success/10 text-success" />
+                <StatCard icon={Database} label="Demand tier" value={selectedSalad?.demand_tier ?? "—"} detail={`Latest daily sample · ${localTime(summary?.salad_monitor?.captured_at)}`} accent="bg-warning/10 text-warning" />
+              </div>
+              <Card className="border-border bg-card shadow-none">
+                <CardHeader>
+                  <CardTitle className="text-base text-foreground">Published earnings history</CardTitle>
+                  <CardDescription className="text-xs text-muted-foreground">Daily sampled Network Monitor average and top 25% average · USD per hour</CardDescription>
+                </CardHeader>
+                <CardContent><SaladEarningsChart points={saladHistory} /></CardContent>
+              </Card>
+              <Card className="border-border bg-card shadow-none">
+                <CardHeader>
+                  <CardTitle className="text-base text-foreground">Daily observations</CardTitle>
+                  <CardDescription className="text-xs text-muted-foreground">One reading per UTC day; gaps are days without a saved sample.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="max-h-80 overflow-auto rounded-lg border border-border">
+                    <Table>
+                      <TableHeader className="sticky top-0 bg-muted">
+                        <TableRow><TableHead>UTC date</TableHead><TableHead>Captured</TableHead><TableHead className="text-right">Network average</TableHead><TableHead className="text-right">Top 25%</TableHead></TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {[...saladHistory].reverse().map((point) => (
+                          <TableRow key={point.date}>
+                            <TableCell className="font-medium text-foreground">{point.date}</TableCell>
+                            <TableCell className="text-muted-foreground">{localTime(point.captured_at)}</TableCell>
+                            <TableCell className="text-right tabular-nums">{money(point.mean, 4)}</TableCell>
+                            <TableCell className="text-right tabular-nums">{money(point.top25_mean, 4)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    {saladHistory.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No saved Salad samples for this model and period.</p>}
+                  </div>
+                </CardContent>
+              </Card>
+              <p className="text-xs leading-5 text-muted-foreground">Salad’s Network Monitor describes network participants, not your machine’s audited earnings. This collector records one reading per UTC day; it does not average all hours in that day.</p>
             </TabsContent>
 
             <TabsContent value="fork" className="space-y-5 pt-5">
