@@ -90,10 +90,13 @@ import {
 } from "@/components/ui/sidebar";
 
 const CLOUD_MODE = import.meta.env.VITE_CLOUD_MODE === "true";
+const CLORE_HOST_FEE_ASSUMPTION = 0.2;
 type CloreCutoff = 25 | 33 | 50;
 const cloreCutoffLabel = (cutoff: CloreCutoff) => cutoff === 33 ? "33.3%" : `${cutoff}%`;
 const money = (value: number | null | undefined, digits = 3) =>
   value == null ? "—" : `$${value.toFixed(digits)}`;
+const afterCloreFee = (gross: number | null | undefined) =>
+  gross == null ? null : gross * (1 - CLORE_HOST_FEE_ASSUMPTION);
 const percent = (value: number | null | undefined) =>
   value == null ? "—" : `${(value * 100).toFixed(1)}%`;
 const localTime = (value: string | null | undefined) =>
@@ -1469,7 +1472,7 @@ function App() {
                             Status
                           </TableHead>
                           <TableHead className="whitespace-nowrap text-muted-foreground">
-                            Est. gross / priced hr
+                            Est. after 20% fee / priced hr
                           </TableHead>
                           <TableHead className="text-muted-foreground">
                             RAM
@@ -1521,10 +1524,13 @@ function App() {
                               {server.earnings && server.earnings.priced_samples > 0 ? (
                                 <div>
                                   <span className="font-semibold">
-                                    {money(server.earnings.average_gross_per_listed_hour, 4)}
+                                    {money(afterCloreFee(server.earnings.average_gross_per_listed_hour), 4)}
                                   </span>
                                   <span className="block text-xs text-muted-foreground">
-                                    ~{money(server.earnings.estimated_gross_usd, 2)} since {server.earnings.first_seen.slice(0, 10)} · {server.earnings.configurations.length} config{server.earnings.configurations.length === 1 ? "" : "s"}
+                                    Gross {money(server.earnings.average_gross_per_listed_hour, 4)}/hr · ~{money(afterCloreFee(server.earnings.estimated_gross_usd), 2)} after fee total
+                                  </span>
+                                  <span className="block text-xs text-muted-foreground">
+                                    Gross total ~{money(server.earnings.estimated_gross_usd, 2)} since {server.earnings.first_seen.slice(0, 10)} · {server.earnings.configurations.length} config{server.earnings.configurations.length === 1 ? "" : "s"}
                                   </span>
                                 </div>
                               ) : CLOUD_MODE ? "Collecting" : "Cloud only"}
@@ -1569,14 +1575,14 @@ function App() {
                 </CardContent>
               </Card>
               <p className="text-xs leading-5 text-muted-foreground">
-                Server estimates begin when half-hour tracking is enabled. Each priced, listed sample contributes its posted ask × rented GPUs × 0.5 hours; available GPUs contribute zero. The hourly figure divides the accumulated estimate by priced, listed sample hours. Missing or unlisted intervals are unknown, not zero. Totals are approximate gross rental receipts before fees and power, not verified payouts or mining income.
+                Server estimates begin when half-hour tracking is enabled. Each priced, listed sample contributes its posted ask × rented GPUs × 0.5 hours; available GPUs contribute zero. The hourly figure divides the accumulated estimate by priced, listed sample hours. Displayed after-fee values assume a 20% Clore host fee, with gross values retained below them. Actual fees depend on payment method and host settings. Missing or unlisted intervals are unknown, not zero. These are estimates before power, not verified payouts or mining income.
               </p>
               <Card className="min-w-0 border-border bg-card shadow-none">
                 <CardHeader className="gap-3 sm:flex sm:flex-row sm:items-start sm:justify-between">
                   <div>
                     <CardTitle className="text-base text-foreground">All tracked Clore servers</CardTitle>
                     <CardDescription className="mt-1 text-xs text-muted-foreground">
-                      Cumulative estimates from the new collector onward, including servers absent from the latest marketplace capture.
+                      Cumulative estimates from the new collector onward, including servers absent from the latest marketplace capture. After-fee figures assume a 20% Clore host fee.
                     </CardDescription>
                   </div>
                   {CLOUD_MODE && <span className="text-xs text-muted-foreground">{serverHistoryLoading ? "Searching…" : `${serverHistory?.total ?? 0} matching servers`}</span>}
@@ -1596,8 +1602,8 @@ function App() {
                           <SelectValue placeholder="Sort servers" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="gross">Estimated total · highest</SelectItem>
-                          <SelectItem value="rate">Average hourly · highest</SelectItem>
+                          <SelectItem value="gross">Est. after-fee total · highest</SelectItem>
+                          <SelectItem value="rate">Est. after-fee hourly · highest</SelectItem>
                           <SelectItem value="rented">Sampled rented share · highest</SelectItem>
                           <SelectItem value="samples">Observed listed hours · most</SelectItem>
                           <SelectItem value="recent">Last seen · newest</SelectItem>
@@ -1614,8 +1620,8 @@ function App() {
                             <TableHead>Server</TableHead>
                             <TableHead>Last GPU setup</TableHead>
                             <TableHead>Latest capture</TableHead>
-                            <TableHead className="text-right">Est. gross total</TableHead>
-                            <TableHead className="text-right">Avg / listed hr</TableHead>
+                            <TableHead className="text-right">Est. after 20% fee total</TableHead>
+                            <TableHead className="text-right">After fee / listed hr</TableHead>
                             <TableHead className="text-right">Rented samples</TableHead>
                             <TableHead className="text-right">Priced listed hours</TableHead>
                             <TableHead>Last seen</TableHead>
@@ -1632,8 +1638,14 @@ function App() {
                                   ? <span className="text-success">Listed</span>
                                   : <span className="text-muted-foreground">Absent</span>}
                               </TableCell>
-                              <TableCell className="text-right font-medium tabular-nums">{money(server.estimated_gross_usd, 2)}</TableCell>
-                              <TableCell className="text-right tabular-nums">{money(server.average_gross_per_listed_hour, 4)}</TableCell>
+                              <TableCell className="text-right font-medium tabular-nums">
+                                {money(afterCloreFee(server.estimated_gross_usd), 2)}
+                                <span className="block text-xs font-normal text-muted-foreground">Gross {money(server.estimated_gross_usd, 2)}</span>
+                              </TableCell>
+                              <TableCell className="text-right tabular-nums">
+                                {money(afterCloreFee(server.average_gross_per_listed_hour), 4)}
+                                <span className="block text-xs text-muted-foreground">Gross {money(server.average_gross_per_listed_hour, 4)}</span>
+                              </TableCell>
                               <TableCell className="text-right tabular-nums">{server.rented_samples}/{server.listed_samples} · {percent(server.sampled_rented_share)}</TableCell>
                               <TableCell className="text-right tabular-nums">{(server.priced_samples * 0.5).toFixed(1)}</TableCell>
                               <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{server.last_seen.slice(0, 10)}</TableCell>
@@ -1649,7 +1661,8 @@ function App() {
                                   {server.configurations.map((config) => <div key={`${config.model}:${config.gpu_count}`} className="rounded-lg border border-border bg-card p-3 text-xs leading-5">
                                     <strong className="text-foreground">{config.gpu_count}× {config.model}</strong>
                                     <div className="text-muted-foreground">{config.first_seen.slice(0, 10)} to {config.last_seen.slice(0, 10)}</div>
-                                    <div>Est. total {money(config.estimated_gross_usd, 2)} · {money(config.average_gross_per_listed_hour, 4)}/listed hr</div>
+                                    <div>After 20% fee {money(afterCloreFee(config.estimated_gross_usd), 2)} · {money(afterCloreFee(config.average_gross_per_listed_hour), 4)}/listed hr</div>
+                                    <div className="text-muted-foreground">Gross {money(config.estimated_gross_usd, 2)} · {money(config.average_gross_per_listed_hour, 4)}/listed hr</div>
                                     <div className="text-muted-foreground">{config.rented_samples}/{config.listed_samples} rented samples · {config.priced_samples} priced samples</div>
                                   </div>)}
                                 </div>
@@ -2096,7 +2109,7 @@ function App() {
                     The low-price cohorts change with the market. Listed asks may differ from contract prices; server specifications, spot rentals, downtime, and unlisted machines are not controlled. The 25% series retains its existing history; the 33.3% and 50% series begin with newly captured data, so earlier days show gaps. A market cohort is not a forecast for one host.
                   </p>
                   <p>
-                    <strong className="text-foreground">Individual Clore servers:</strong> From the new collector’s start, each priced, listed half-hour contributes posted USD/GPU-hour × rented GPU count × 0.5 hours to an estimated gross total. Available GPUs contribute zero; absent listings and failed captures are unknown. Average gross per priced listed hour divides the total by priced listed samples × 0.5 hours. Records are separated by server ID, GPU model, and GPU count, then summed for the server’s overall total. The historical table includes servers absent from the latest capture. Neither the total nor the average is an audited payout.
+                    <strong className="text-foreground">Individual Clore servers:</strong> From the new collector’s start, each priced, listed half-hour contributes posted USD/GPU-hour × rented GPU count × 0.5 hours to an estimated gross total. Available GPUs contribute zero; absent listings and failed captures are unknown. Average gross per priced listed hour divides the total by priced listed samples × 0.5 hours. The tables prominently show 80% of these gross figures as a conservative 20% host-fee scenario and retain gross figures underneath. Actual fees depend on payment method and host settings; spot contract prices may differ from the posted on-demand ask. Records are separated by server ID, GPU model, and GPU count, then summed for the server’s overall total. The historical table includes servers absent from the latest capture. Neither the total nor the average is an audited payout.
                   </p>
                   <p>
                     <strong className="text-foreground">Salad network average:</strong> One daily reading of the Network Monitor’s average across Chefs with this GPU. Salad says spending more hours Chopping raises earnings and that waiting between jobs is normal, which supports idle time while online affecting this rate. Its exact averaging denominator is not published. Salad’s separate seven-day earnings page explicitly includes waiting hours; this chart currently uses the Network Monitor. Neither figure counts hours when your machine is offline.
