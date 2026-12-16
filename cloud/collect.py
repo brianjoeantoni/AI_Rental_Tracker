@@ -29,7 +29,7 @@ def capture_slot() -> str:
     value = os.environ.get("CAPTURE_SLOT", "").strip()
     if not value:
         now = datetime.now(timezone.utc)
-        slot = now - timedelta(minutes=(now.minute - 2) % 60, seconds=now.second, microseconds=now.microsecond)
+        slot = now - timedelta(minutes=(now.minute - 2) % 30, seconds=now.second, microseconds=now.microsecond)
         return slot.isoformat(timespec="seconds").replace("+00:00", "Z")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -78,6 +78,57 @@ def d1_batch(statements: list[dict]) -> None:
     raise RuntimeError("D1 write failed") from last_error
 
 
+def server_stage_for_date(date: str) -> dict[str, dict]:
+    """Load only today's compact per-model accumulators before updating them."""
+    account = required_env("CLOUDFLARE_ACCOUNT_ID")
+    database = required_env("CLOUDFLARE_D1_DATABASE_ID")
+    token = required_env("CLOUDFLARE_D1_TOKEN")
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/d1/database/{database}/query"
+    body = json.dumps({"sql": "SELECT model,last_slot_at,data_json FROM cloud_server_stage WHERE date=?", "params": [date]}).encode()
+    request = Request(url, data=body, headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+        "Accept": "application/json", "User-Agent": "rental-signal-collector/1.0",
+    })
+    with urlopen(request, timeout=30) as response:
+        result = json.load(response)
+    if not result.get("success") or not result.get("result") or not result["result"][0].get("success"):
+        raise RuntimeError("D1 could not read server accumulators")
+    return {row["model"]: {"last_slot_at": row["last_slot_at"], "data": json.loads(row["data_json"])}
+            for row in result["result"][0].get("results", [])}
+
+
+def server_stage_updates(rows: list[dict], existing: dict[str, dict], slot: str,
+                         sample_hours: float = 0.5) -> list[dict]:
+    """Accumulate listed observations; absent and failed captures are unknown."""
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(row["model"], []).append(row)
+    updates = []
+    for model, model_rows in grouped.items():
+        prior = existing.get(model, {})
+        if prior.get("last_slot_at", "") >= slot:
+            continue  # a retry of the same scheduled slot must not double count
+        data = prior.get("data", {})
+        for row in model_rows:
+            key = f"{row['server_id']}:{row['gpu_count']}"
+            record = data.setdefault(key, {
+                "server_id": row["server_id"], "gpu_count": row["gpu_count"],
+                "first_seen": slot, "last_seen": slot,
+                "listed_samples": 0, "priced_samples": 0,
+                "rented_samples": 0, "estimated_gross_usd": 0.0,
+            })
+            rented_gpus = max(0, row["gpu_count"] - row["free_gpus"])
+            record["last_seen"] = slot
+            record["listed_samples"] += 1
+            record["rented_samples"] += int(rented_gpus > 0)
+            if row["posted_usd_per_gpu_hour"] is not None:
+                record["priced_samples"] += 1
+                record["estimated_gross_usd"] += rented_gpus * row["posted_usd_per_gpu_hour"] * sample_hours
+        updates.append({"date": slot[:10], "model": model, "last_slot_at": slot,
+                        "data_json": json.dumps(data, separators=(",", ":"))})
+    return updates
+
+
 def salad_sample_exists(date: str) -> bool:
     account = required_env("CLOUDFLARE_ACCOUNT_ID")
     database = required_env("CLOUDFLARE_D1_DATABASE_ID")
@@ -120,6 +171,38 @@ WITH payload(j) AS (SELECT ?)
 INSERT INTO cloud_recent_servers(slot_at,rows_json)
 SELECT json_extract(j,'$.slot_at'), json_extract(j,'$.rows_json') FROM payload WHERE 1
 ON CONFLICT(slot_at) DO UPDATE SET rows_json=excluded.rows_json
+"""
+
+SERVER_STAGE_SQL = """
+WITH payload(j) AS (SELECT ?)
+INSERT INTO cloud_server_stage(date,model,last_slot_at,data_json)
+SELECT json_extract(j,'$.date'),json_extract(j,'$.model'),
+ json_extract(j,'$.last_slot_at'),json_extract(j,'$.data_json') FROM payload WHERE 1
+ON CONFLICT(date,model) DO UPDATE SET
+ last_slot_at=excluded.last_slot_at,data_json=excluded.data_json
+"""
+
+FOLD_SERVER_SQL = """
+INSERT INTO cloud_server_lifetime
+(server_id,model,gpu_count,first_seen,last_seen,listed_samples,priced_samples,rented_samples,estimated_gross_usd)
+SELECT CAST(json_extract(j.value,'$.server_id') AS INTEGER),s.model,
+ CAST(json_extract(j.value,'$.gpu_count') AS INTEGER),
+ MIN(json_extract(j.value,'$.first_seen')),
+ MAX(json_extract(j.value,'$.last_seen')),
+ SUM(json_extract(j.value,'$.listed_samples')),
+ SUM(json_extract(j.value,'$.priced_samples')),
+ SUM(json_extract(j.value,'$.rented_samples')),
+ SUM(json_extract(j.value,'$.estimated_gross_usd'))
+FROM cloud_server_stage s,json_each(s.data_json) j
+WHERE s.date < ?
+GROUP BY CAST(json_extract(j.value,'$.server_id') AS INTEGER),s.model,
+ CAST(json_extract(j.value,'$.gpu_count') AS INTEGER)
+ON CONFLICT(server_id,model,gpu_count) DO UPDATE SET
+ last_seen=MAX(cloud_server_lifetime.last_seen,excluded.last_seen),
+ listed_samples=cloud_server_lifetime.listed_samples+excluded.listed_samples,
+ priced_samples=cloud_server_lifetime.priced_samples+excluded.priced_samples,
+ rented_samples=cloud_server_lifetime.rented_samples+excluded.rented_samples,
+ estimated_gross_usd=cloud_server_lifetime.estimated_gross_usd+excluded.estimated_gross_usd
 """
 
 DAILY_SQL = """
@@ -253,6 +336,7 @@ def day_bounds(slot: str) -> list[str]:
 def collect() -> None:
     slot = capture_slot()
     started_at = monitor.utc_now()
+    stage = server_stage_for_date(slot[:10])
     try:
         fetch_salad = not salad_sample_exists(started_at[:10])
     except (RuntimeError, HTTPError, URLError, TimeoutError) as exc:
@@ -262,6 +346,10 @@ def collect() -> None:
         monitor.DB_PATH = Path(directory) / "capture.sqlite3"
         outcome = monitor.collect_once(fetch_salad=fetch_salad)
         statements: list[dict] = []
+        statements.append({"sql": "INSERT OR IGNORE INTO cloud_settings(key,value) VALUES('half_hour_start',?)",
+                           "params": [slot]})
+        statements.append({"sql": FOLD_SERVER_SQL, "params": [slot[:10]]})
+        statements.append({"sql": "DELETE FROM cloud_server_stage WHERE date < ?", "params": [slot[:10]]})
         with closing(monitor.connect()) as conn:
             summary = monitor.latest_summary(conn)
             latest = summary["latest"]
@@ -283,12 +371,14 @@ def collect() -> None:
                 }
                 statements.append(d1_payload(SNAPSHOT_SQL, payload))
                 statements.append(d1_payload(RECENT_SQL, {"slot_at": slot, "rows_json": json.dumps(rows, separators=(",", ":"))}))
+                statements.extend(d1_payload(SERVER_STAGE_SQL, item)
+                                  for item in server_stage_updates(rows, stage, slot))
                 cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds").replace("+00:00", "Z")
                 statements.append({"sql": "DELETE FROM cloud_recent_servers WHERE slot_at < ?", "params": [cutoff]})
                 statements.append({"sql": DAILY_SQL, "params": day_bounds(slot)})
                 statements.append({"sql": "DELETE FROM cloud_model_daily WHERE date=?", "params": [slot[:10]]})
                 statements.append({"sql": DAILY_MODEL_SQL, "params": day_bounds(slot)})
-                snapshot_cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).isoformat(timespec="seconds").replace("+00:00", "Z")
+                snapshot_cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat(timespec="seconds").replace("+00:00", "Z")
                 statements.append({"sql": "DELETE FROM cloud_snapshots WHERE slot_at < ?", "params": [snapshot_cutoff]})
             salad_monitor = summary["salad_monitor"]
             if salad_monitor:
@@ -303,7 +393,7 @@ def collect() -> None:
                 }))
                 statements.append({"sql": "DELETE FROM cloud_nosana_daily WHERE date=?", "params": [slot[:10]]})
                 statements.append({"sql": NOSANA_DAILY_SQL, "params": day_bounds(slot)})
-                snapshot_cutoff = (datetime.now(timezone.utc) - timedelta(days=180)).isoformat(timespec="seconds").replace("+00:00", "Z")
+                snapshot_cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat(timespec="seconds").replace("+00:00", "Z")
                 statements.append({"sql": "DELETE FROM cloud_nosana_snapshots WHERE slot_at<?", "params": [snapshot_cutoff]})
         statements.append(d1_payload(RUN_SQL, {
             "slot_at": slot, "started_at": started_at,

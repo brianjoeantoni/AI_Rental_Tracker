@@ -9,6 +9,6 @@
     "GITHUB_REF": "main"
   },
   "triggers": {
-    "crons": ["2 * * * *"]
+    "crons": ["2,32 * * * *"]
   }
 }

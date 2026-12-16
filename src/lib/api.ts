@@ -150,6 +150,35 @@ export type NosanaHistoryPoint = {
   queued_jobs: number | null;
 };
 
+export type ServerConfigurationEarnings = {
+  server_id: number;
+  model: string;
+  gpu_count: number;
+  first_seen: string;
+  last_seen: string;
+  listed_samples: number;
+  priced_samples: number;
+  rented_samples: number;
+  estimated_gross_usd: number;
+  average_gross_per_listed_hour: number | null;
+};
+
+export type ServerEarnings = {
+  server_id: number;
+  first_seen: string;
+  last_seen: string;
+  latest_model: string;
+  latest_gpu_count: number;
+  listed_samples: number;
+  priced_samples: number;
+  rented_samples: number;
+  estimated_gross_usd: number;
+  average_gross_per_listed_hour: number | null;
+  sampled_rented_share: number | null;
+  configurations: ServerConfigurationEarnings[];
+  currently_listed?: boolean;
+};
+
 export type Server = {
   snapshot_id: number;
   server_id: number;
@@ -170,6 +199,7 @@ export type Server = {
   cuda_version: string | null;
   pcie_rev: number | null;
   pcie_width: number | null;
+  earnings?: ServerEarnings | null;
 };
 
 export type PrlObservation = {
@@ -218,6 +248,10 @@ export const api = {
   nosanaHistory: (days: number, pool: string) => request<{ days: number; pool: string; points: NosanaHistoryPoint[] }>(`/api/nosana-history?days=${days}&pool=${encodeURIComponent(pool)}`),
   servers: () =>
     request<{ captured_at: string | null; servers: Server[] }>("/api/servers"),
+  serverHistory: (search: string, sort: string, page: number) =>
+    request<{ tracking_started_at: string | null; total: number; page: number; page_size: number; servers: ServerEarnings[] }>(
+      `/api/server-history?search=${encodeURIComponent(search)}&sort=${encodeURIComponent(sort)}&page=${page}`,
+    ),
   prl: () => request<{ observations: PrlObservation[] }>("/api/prl"),
   collect: () =>
     request<{ snapshot_id: number | null; errors: string[] }>("/api/collect", {

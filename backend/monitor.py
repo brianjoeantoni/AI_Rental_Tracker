@@ -563,14 +563,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(latest_summary(conn))
             elif parsed.path == "/api/history":
                 try:
-                    days = min(1825, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
+                    days = min(36500, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
                 except ValueError:
                     self.reply({"error": "days must be an integer"}, 400)
                     return
                 self.reply({"days": days, "points": history(conn, days)})
             elif parsed.path == "/api/model-history":
                 try:
-                    days = min(1825, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
+                    days = min(36500, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
                     model = parse_qs(parsed.query).get("model", [GPU_NAME])[0]
                     if not DESKTOP_RTX.fullmatch(model):
                         raise ValueError("invalid model")
@@ -580,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"days": days, "model": model, "points": model_history(conn, days, model)})
             elif parsed.path == "/api/salad-history":
                 try:
-                    days = min(1825, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
+                    days = min(36500, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
                     model = parse_qs(parsed.query).get("model", [GPU_NAME])[0]
                     if not DESKTOP_RTX.fullmatch(model):
                         raise ValueError("invalid model")
@@ -593,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"slot_at": row["slot_at"], "captured_at": row["captured_at"], "markets": json.loads(row["data_json"])} if row else {"slot_at": None, "captured_at": None, "markets": []})
             elif parsed.path == "/api/nosana-history":
                 try:
-                    days = min(1825, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
+                    days = min(36500, max(1, int(parse_qs(parsed.query).get("days", ["30"])[0])))
                     pool = parse_qs(parsed.query).get("pool", ["nvidia-5070"])[0]
                     if not nosana.POOL.fullmatch(pool) or pool.endswith("-community"):
                         raise ValueError("invalid pool")

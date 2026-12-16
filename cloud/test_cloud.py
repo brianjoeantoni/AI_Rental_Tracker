@@ -61,6 +61,42 @@ class CloudStorageTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_recent_servers").fetchone()[0], 1)
         self.assertEqual(json.loads(self.conn.execute("SELECT rows_json FROM cloud_recent_servers").fetchone()[0])[0]["posted_usd_per_gpu_hour"], 0.17)
 
+    def test_server_estimate_counts_idle_and_partial_rentals_once(self) -> None:
+        model = "RTX 5070 Ti"
+        date = "2026-12-16"
+        first = "2026-12-16T12:02:00Z"
+        second = "2026-12-16T12:32:00Z"
+        rented = {"server_id": 42, "model": model, "gpu_count": 2,
+                  "free_gpus": 1, "posted_usd_per_gpu_hour": 0.20}
+        idle = {**rented, "free_gpus": 2}
+        updates = collect.server_stage_updates([rented], {}, first)
+        self.conn.execute(collect.SERVER_STAGE_SQL,
+                          collect.d1_payload(collect.SERVER_STAGE_SQL, updates[0])["params"])
+        existing = {model: {"last_slot_at": first, "data": json.loads(updates[0]["data_json"])}}
+        self.assertEqual(collect.server_stage_updates([rented], existing, first), [])
+        updates = collect.server_stage_updates([idle], existing, second)
+        self.conn.execute(collect.SERVER_STAGE_SQL,
+                          collect.d1_payload(collect.SERVER_STAGE_SQL, updates[0])["params"])
+        data = json.loads(updates[0]["data_json"])["42:2"]
+        self.assertEqual((data["listed_samples"], data["priced_samples"], data["rented_samples"]), (2, 2, 1))
+        self.assertAlmostEqual(data["estimated_gross_usd"], 0.10)
+        self.conn.execute(collect.FOLD_SERVER_SQL, ["2026-12-17"])
+        self.conn.execute("DELETE FROM cloud_server_stage WHERE date < ?", ["2026-12-17"])
+        self.conn.execute(collect.FOLD_SERVER_SQL, ["2026-12-17"])
+        saved = self.conn.execute("SELECT listed_samples,priced_samples,rented_samples,estimated_gross_usd FROM cloud_server_lifetime WHERE server_id=42 AND gpu_count=2").fetchone()
+        self.assertEqual(saved[:3], (2, 2, 1))
+        self.assertAlmostEqual(saved[3], 0.10)
+        changed = {**rented, "gpu_count": 1, "free_gpus": 0}
+        third = "2026-12-17T00:02:00Z"
+        update = collect.server_stage_updates([changed], {}, third)[0]
+        self.conn.execute(collect.SERVER_STAGE_SQL,
+                          collect.d1_payload(collect.SERVER_STAGE_SQL, update)["params"])
+        self.conn.execute(collect.FOLD_SERVER_SQL, ["2026-12-18"])
+        self.conn.execute("DELETE FROM cloud_server_stage WHERE date < ?", ["2026-12-18"])
+        configs = self.conn.execute("SELECT gpu_count,estimated_gross_usd FROM cloud_server_lifetime WHERE server_id=42 ORDER BY gpu_count").fetchall()
+        self.assertEqual(len(configs), 2)
+        self.assertAlmostEqual(configs[0][1] + configs[1][1], 0.20)
+
     def test_history_queries_use_date_indexes(self) -> None:
         daily_plan = self.conn.execute("EXPLAIN QUERY PLAN " + DAILY_SQL.split("ON CONFLICT")[0].replace("INSERT INTO cloud_daily(date,samples,all_occ,budget_occ,above_occ,active_price)", ""), day_bounds("2026-12-02T08:17:00Z")).fetchall()
         self.assertTrue(any("sqlite_autoindex_cloud_snapshots" in row[3] for row in daily_plan))
@@ -132,6 +168,10 @@ class CloudStorageTests(unittest.TestCase):
              patch.object(collect.monitor.nosana, "collect_markets", return_value=(nosana, [])), \
              patch.object(collect, "salad_sample_exists", side_effect=lambda date: self.conn.execute(
                  "SELECT 1 FROM cloud_salad_monitor_daily WHERE date=?", (date,)).fetchone() is not None), \
+             patch.object(collect, "server_stage_for_date", side_effect=lambda date: {
+                 row[0]: {"last_slot_at": row[1], "data": json.loads(row[2])}
+                 for row in self.conn.execute(
+                     "SELECT model,last_slot_at,data_json FROM cloud_server_stage WHERE date=?", (date,))}), \
              patch.object(collect, "d1_batch", side_effect=local_batch):
             collect.collect()
             collect.collect()
@@ -141,6 +181,9 @@ class CloudStorageTests(unittest.TestCase):
         self.assertTrue(snap[1].endswith("Z"))
         self.assertEqual((snap[2], snap[3]), (1, 0.18))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM cloud_recent_servers").fetchone()[0], 1)
+        stage = json.loads(self.conn.execute("SELECT data_json FROM cloud_server_stage WHERE model='RTX 5070 Ti'").fetchone()[0])
+        self.assertEqual(stage["42:1"]["listed_samples"], 1)
+        self.assertAlmostEqual(stage["42:1"]["estimated_gross_usd"], 0.09)
         self.assertEqual(self.conn.execute("SELECT samples FROM cloud_daily").fetchone()[0], 1)
         model = self.conn.execute("SELECT samples,occupancy,active_mean FROM cloud_model_daily WHERE model='RTX 4090'").fetchone()
         self.assertEqual(model, (1, 0, 0.28))

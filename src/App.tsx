@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -36,6 +36,7 @@ import {
   type PrlObservation,
   type SaladHistoryPoint,
   type Server,
+  type ServerEarnings,
   type Summary,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -453,7 +454,7 @@ function EarningsComparisonChart({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore estimate · lowest {cloreCutoffLabel(cloreCutoff)} <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr · {cloreSamples} hourly samples across {cloreMean.count}/{days} days</span>
+        <span className="text-muted-foreground"><span className="text-chart-1">●</span> Clore estimate · lowest {cloreCutoffLabel(cloreCutoff)} <strong className="text-foreground">{money(cloreMean.value, 4)}</strong>/hr · {cloreSamples} captures across {cloreMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-5">●</span> Salad network average <strong className="text-foreground">{money(saladMean.value, 4)}</strong>/hr · {saladMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-2">●</span> Nosana Premium active-host proxy <strong className="text-foreground">{money(nosanaPremiumMean.value, 4)}</strong>/hr · {nosanaPremiumMean.count}/{days} days</span>
         <span className="text-muted-foreground"><span className="text-chart-3">●</span> Nosana Community active-host proxy <strong className="text-foreground">{money(nosanaCommunityMean.value, 4)}</strong>/hr · {nosanaCommunityMean.count}/{days} days</span>
@@ -465,13 +466,13 @@ function EarningsComparisonChart({
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{ top: 10, right: 20, left: -12, bottom: 0 }}>
               <CartesianGrid stroke="var(--border)" strokeDasharray="4 5" vertical={false} />
-              <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={24} />
+              <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(date: string) => days > 365 ? date.slice(2, 7) : date.slice(5)} minTickGap={24} />
               <YAxis domain={[0, "auto"]} tickLine={false} axisLine={false} tick={{ fill: "var(--muted-foreground)", fontSize: 11 }} tickFormatter={(value: number) => `$${value.toFixed(2)}`} />
               <ChartTooltip contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 10, color: "var(--popover-foreground)" }} formatter={(value, name) => [money(Number(value), 4), name === "clore" ? `Clore estimated gross · lowest ${cloreCutoffLabel(cloreCutoff)}` : name === "salad" ? "Salad network average" : name === "nosanaPremium" ? "Nosana Premium active-host proxy" : "Nosana Community active-host proxy"]} />
-              <Line type="monotone" dataKey="clore" stroke="var(--chart-1)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
-              <Line type="monotone" dataKey="salad" stroke="var(--chart-5)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
-              <Line type="monotone" dataKey="nosanaPremium" stroke="var(--chart-2)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
-              <Line type="monotone" dataKey="nosanaCommunity" stroke="var(--chart-3)" strokeWidth={2.5} dot={{ r: 3 }} connectNulls={false} />
+              <Line type="monotone" dataKey="clore" stroke="var(--chart-1)" strokeWidth={2.5} dot={days <= 30 ? { r: 3 } : false} connectNulls={false} />
+              <Line type="monotone" dataKey="salad" stroke="var(--chart-5)" strokeWidth={2.5} dot={days <= 30 ? { r: 3 } : false} connectNulls={false} />
+              <Line type="monotone" dataKey="nosanaPremium" stroke="var(--chart-2)" strokeWidth={2.5} dot={days <= 30 ? { r: 3 } : false} connectNulls={false} />
+              <Line type="monotone" dataKey="nosanaCommunity" stroke="var(--chart-3)" strokeWidth={2.5} dot={days <= 30 ? { r: 3 } : false} connectNulls={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -582,7 +583,7 @@ function App() {
   const [nosanaError, setNosanaError] = useState<string | null>(null);
   const [comparisonModelHistory, setComparisonModelHistory] = useState<ModelHistoryPoint[]>([]);
   const [comparisonSaladHistory, setComparisonSaladHistory] = useState<SaladHistoryPoint[]>([]);
-  const [comparisonDays, setComparisonDays] = useState(7);
+  const [comparisonSelection, setComparisonSelection] = useState("7");
   const [cloreCutoff, setCloreCutoff] = useState<CloreCutoff>(25);
   const [selectedModel, setSelectedModel] = useState(
     () => window.localStorage.getItem("rental-signal:model") ?? "RTX 5070 Ti",
@@ -595,6 +596,13 @@ function App() {
     () => window.localStorage.getItem("rental-signal:fork-source") ?? "",
   );
   const [servers, setServers] = useState<Server[]>([]);
+  const [serverHistory, setServerHistory] = useState<{ total: number; page: number; page_size: number; servers: ServerEarnings[] } | null>(null);
+  const [serverHistorySearch, setServerHistorySearch] = useState("");
+  const [serverHistorySort, setServerHistorySort] = useState("gross");
+  const [serverHistoryPage, setServerHistoryPage] = useState(1);
+  const [serverHistoryLoading, setServerHistoryLoading] = useState(false);
+  const [serverHistoryError, setServerHistoryError] = useState<string | null>(null);
+  const [expandedServerId, setExpandedServerId] = useState<number | null>(null);
   const [prl, setPrl] = useState<PrlObservation[]>([]);
   const [period, setPeriod] = useState(30);
   const [view, setView] = useState<View>("overview");
@@ -609,13 +617,16 @@ function App() {
   const [prlSource, setPrlSource] = useState("");
   const [prlNote, setPrlNote] = useState("");
   const [adminToken, setAdminToken] = useState("");
+  const comparisonDays = comparisonSelection === "all" && summary?.study_started_at && checkedAt
+    ? Math.max(1, Math.floor((checkedAt - Date.parse(summary.study_started_at.slice(0, 10))) / 86400_000) + 1)
+    : Number(comparisonSelection === "all" ? "30" : comparisonSelection);
 
   const load = useCallback(async () => {
     try {
       const [s, mh, sh, m, p] = await Promise.all([
         api.summary(),
-        api.modelHistory(Math.max(period, 30), selectedModel),
-        api.saladHistory(Math.max(period, 30), selectedModel),
+        api.modelHistory(Math.max(period, comparisonDays, 30), selectedModel),
+        api.saladHistory(Math.max(period, comparisonDays, 30), selectedModel),
         api.servers(),
         api.prl(),
       ]);
@@ -636,7 +647,7 @@ function App() {
     } finally {
       setLoading(false);
     }
-  }, [period, selectedModel]);
+  }, [period, selectedModel, comparisonDays]);
 
   useEffect(() => {
     const initial = window.setTimeout(() => void load(), 0);
@@ -652,7 +663,7 @@ function App() {
     let active = true;
     const loadNosana = async () => {
       try {
-        const result = await api.nosanaHistory(Math.max(period, 30), nosanaPool);
+        const result = await api.nosanaHistory(Math.max(period, comparisonDays, 30), nosanaPool);
         if (active) {
           setNosanaHistory({ pool: nosanaPool, period, points: result.points });
           setNosanaError(null);
@@ -667,7 +678,26 @@ function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [period, nosanaPool]);
+  }, [period, comparisonDays, nosanaPool]);
+
+  useEffect(() => {
+    if (!CLOUD_MODE || view !== "listings") return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setServerHistoryLoading(true);
+      void api.serverHistory(serverHistorySearch, serverHistorySort, serverHistoryPage)
+        .then((result) => {
+          if (!active) return;
+          setServerHistory(result);
+          setServerHistoryError(null);
+        })
+        .catch((reason) => {
+          if (active) setServerHistoryError(reason instanceof Error ? reason.message : "Could not load server history");
+        })
+        .finally(() => { if (active) setServerHistoryLoading(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [view, serverHistorySearch, serverHistorySort, serverHistoryPage, checkedAt]);
 
   useEffect(() => {
     window.localStorage.setItem("rental-signal:fork-date", forkDate);
@@ -717,7 +747,7 @@ function App() {
   };
 
   const latest = summary?.latest;
-  const comparisonNosanaHistory = nosanaHistory?.pool === nosanaPool && nosanaHistory.period === period ? nosanaHistory.points : [];
+  const comparisonNosanaHistory = nosanaHistory?.pool === nosanaPool ? nosanaHistory.points : [];
   const nosanaPeriodCutoff = checkedAt ? new Date(checkedAt - period * 86400_000).toISOString().slice(0, 10) : "";
   const visibleNosanaHistory = comparisonNosanaHistory.filter((point) => point.date >= nosanaPeriodCutoff);
   const modelOptions = Object.keys(latest?.model_stats ?? {}).filter(
@@ -892,7 +922,7 @@ function App() {
             </div>
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {CLOUD_MODE
-                ? "The cloud collector targets hourly Clore and Nosana slots and daily Salad samples. D1 keeps 180 days of hourly snapshots and longer daily trends."
+                ? "The cloud collector targets half-hour Clore and Nosana slots and daily Salad samples. D1 keeps 90 days of snapshots and daily trends from the study's start."
                 : "Snapshots are stored in SQLite on this computer. Keep the collector running or install the scheduled task."}
             </p>
           </div>
@@ -1167,7 +1197,7 @@ function App() {
                     {CLOUD_MODE && (
                       <div className="flex justify-between gap-3">
                         <span className="text-muted-foreground">
-                          Missing hourly slots (7d)
+                          Missing scheduled slots (7d)
                         </span>
                         <span
                           className={`font-medium tabular-nums ${(summary?.missing_slots_7d ?? 0) > 0 ? "text-warning" : "text-success"}`}
@@ -1191,7 +1221,7 @@ function App() {
                     Time series
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Clore and Nosana charts show daily means of saved hourly snapshots. Salad uses one sample per UTC day; missing days remain gaps.
+                    Clore and Nosana charts show daily means of saved captures. Salad uses one sample per UTC day; missing days remain gaps.
                   </p>
                 </div>
                 <div className="flex rounded-lg border border-border bg-muted p-1">
@@ -1283,10 +1313,10 @@ function App() {
                       USD per GPU-hour · Clore idle listings count as zero · before power and hardware costs
                     </CardDescription>
                   </div>
-                  <Tabs value={String(comparisonDays)} onValueChange={(value) => setComparisonDays(Number(value))} className="w-fit shrink-0">
+                  <Tabs value={comparisonSelection} onValueChange={setComparisonSelection} className="w-fit shrink-0">
                     <TabsList className="bg-popover p-1" aria-label="Earnings comparison period">
-                      {[3, 7, 30].map((days) => (
-                        <TabsTrigger key={days} value={String(days)}>{days}d</TabsTrigger>
+                      {(["3", "7", "30", "90", "365", "all"] as const).map((range) => (
+                        <TabsTrigger key={range} value={range}>{range === "all" ? "All" : range === "365" ? "1y" : `${range}d`}</TabsTrigger>
                       ))}
                     </TabsList>
                   </Tabs>
@@ -1304,7 +1334,7 @@ function App() {
                   </div>
                   <EarningsComparisonChart clore={comparisonModelHistory} salad={comparisonSaladHistory} nosana={comparisonNosanaHistory} days={comparisonDays} asOf={checkedAt} cloreCutoff={cloreCutoff} />
                   <p className="text-xs leading-5 text-muted-foreground">
-                    Clore is a posted-price estimate for the selected lowest-price cohort of single GPU listings, before platform fees. The 33.3% and 50% histories begin with the updated collector. Salad is a daily Network Monitor sample across Chefs, with an unpublished exact idle-hour denominator. Nosana is the hourly host reward after its network fee × running / (running + queued hosts), averaged by UTC day for Premium and Community separately. That denominator excludes offline or unlisted hosts and can overstate a new host’s paid hours. These lines use different populations and are estimates, not your actual payout; today’s points are provisional. See Methodology for the calculations.
+                    Clore is a posted-price estimate for the selected lowest-price cohort of single GPU listings, before platform fees. The 33.3% and 50% histories begin with the updated collector. Salad is a daily Network Monitor sample across Chefs, with an unpublished exact idle-hour denominator. Nosana is the published hourly host reward after its network fee × running / (running + queued hosts), averaged by UTC day for Premium and Community separately. That denominator excludes offline or unlisted hosts and can overstate a new host’s paid hours. These lines use different populations and are estimates, not your actual payout; today’s points are provisional. See Methodology for the calculations.
                   </p>
                 </CardContent>
               </Card>
@@ -1438,6 +1468,9 @@ function App() {
                           <TableHead className="text-muted-foreground">
                             Status
                           </TableHead>
+                          <TableHead className="whitespace-nowrap text-muted-foreground">
+                            Est. gross / priced hr
+                          </TableHead>
                           <TableHead className="text-muted-foreground">
                             RAM
                           </TableHead>
@@ -1484,6 +1517,18 @@ function App() {
                                   : `${server.free_gpus} free`}
                               </Badge>
                             </TableCell>
+                            <TableCell className="whitespace-nowrap text-foreground tabular-nums">
+                              {server.earnings && server.earnings.priced_samples > 0 ? (
+                                <div>
+                                  <span className="font-semibold">
+                                    {money(server.earnings.average_gross_per_listed_hour, 4)}
+                                  </span>
+                                  <span className="block text-xs text-muted-foreground">
+                                    ~{money(server.earnings.estimated_gross_usd, 2)} since {server.earnings.first_seen.slice(0, 10)} · {server.earnings.configurations.length} config{server.earnings.configurations.length === 1 ? "" : "s"}
+                                  </span>
+                                </div>
+                              ) : CLOUD_MODE ? "Collecting" : "Cloud only"}
+                            </TableCell>
                             <TableCell className="text-muted-foreground">
                               {server.ram_gb ?? "—"} GB
                             </TableCell>
@@ -1521,6 +1566,108 @@ function App() {
                       No matching listings in the latest snapshot.
                     </div>
                   )}
+                </CardContent>
+              </Card>
+              <p className="text-xs leading-5 text-muted-foreground">
+                Server estimates begin when half-hour tracking is enabled. Each priced, listed sample contributes its posted ask × rented GPUs × 0.5 hours; available GPUs contribute zero. The hourly figure divides the accumulated estimate by priced, listed sample hours. Missing or unlisted intervals are unknown, not zero. Totals are approximate gross rental receipts before fees and power, not verified payouts or mining income.
+              </p>
+              <Card className="min-w-0 border-border bg-card shadow-none">
+                <CardHeader className="gap-3 sm:flex sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <CardTitle className="text-base text-foreground">All tracked Clore servers</CardTitle>
+                    <CardDescription className="mt-1 text-xs text-muted-foreground">
+                      Cumulative estimates from the new collector onward, including servers absent from the latest marketplace capture.
+                    </CardDescription>
+                  </div>
+                  {CLOUD_MODE && <span className="text-xs text-muted-foreground">{serverHistoryLoading ? "Searching…" : `${serverHistory?.total ?? 0} matching servers`}</span>}
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {CLOUD_MODE ? <>
+                    <div className="flex flex-wrap gap-3">
+                      <Input
+                        aria-label="Search historical server ID or GPU model"
+                        placeholder="Search server ID or GPU model"
+                        value={serverHistorySearch}
+                        onChange={(event) => { setServerHistorySearch(event.target.value); setServerHistoryPage(1); setServerHistory(null); setServerHistoryLoading(true); }}
+                        className="max-w-xs bg-background"
+                      />
+                      <Select value={serverHistorySort} onValueChange={(value) => { if (value) { setServerHistorySort(value); setServerHistoryPage(1); setServerHistory(null); setServerHistoryLoading(true); } }}>
+                        <SelectTrigger aria-label="Sort historical servers" className="min-w-48 bg-background text-foreground">
+                          <SelectValue placeholder="Sort servers" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="gross">Estimated total · highest</SelectItem>
+                          <SelectItem value="rate">Average hourly · highest</SelectItem>
+                          <SelectItem value="rented">Sampled rented share · highest</SelectItem>
+                          <SelectItem value="samples">Observed listed hours · most</SelectItem>
+                          <SelectItem value="recent">Last seen · newest</SelectItem>
+                          <SelectItem value="oldest">First seen · oldest</SelectItem>
+                          <SelectItem value="id">Server ID · ascending</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {serverHistoryError && <p className="text-sm text-warning">{serverHistoryError}</p>}
+                    <div className="max-h-[640px] overflow-auto rounded-lg border border-border">
+                      <Table>
+                        <TableHeader className="sticky top-0 z-10 bg-muted">
+                          <TableRow>
+                            <TableHead>Server</TableHead>
+                            <TableHead>Last GPU setup</TableHead>
+                            <TableHead>Latest capture</TableHead>
+                            <TableHead className="text-right">Est. gross total</TableHead>
+                            <TableHead className="text-right">Avg / listed hr</TableHead>
+                            <TableHead className="text-right">Rented samples</TableHead>
+                            <TableHead className="text-right">Priced listed hours</TableHead>
+                            <TableHead>Last seen</TableHead>
+                            <TableHead>Configurations</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {(serverHistory?.servers ?? []).map((server) => <Fragment key={server.server_id}>
+                            <TableRow>
+                              <TableCell className="font-mono text-xs text-foreground">#{server.server_id}</TableCell>
+                              <TableCell className="whitespace-nowrap">{server.latest_gpu_count}× {server.latest_model}</TableCell>
+                              <TableCell className="whitespace-nowrap text-xs">
+                                {server.currently_listed
+                                  ? <span className="text-success">Listed</span>
+                                  : <span className="text-muted-foreground">Absent</span>}
+                              </TableCell>
+                              <TableCell className="text-right font-medium tabular-nums">{money(server.estimated_gross_usd, 2)}</TableCell>
+                              <TableCell className="text-right tabular-nums">{money(server.average_gross_per_listed_hour, 4)}</TableCell>
+                              <TableCell className="text-right tabular-nums">{server.rented_samples}/{server.listed_samples} · {percent(server.sampled_rented_share)}</TableCell>
+                              <TableCell className="text-right tabular-nums">{(server.priced_samples * 0.5).toFixed(1)}</TableCell>
+                              <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{server.last_seen.slice(0, 10)}</TableCell>
+                              <TableCell>
+                                <button type="button" aria-expanded={expandedServerId === server.server_id} className="text-xs text-info hover:underline" onClick={() => setExpandedServerId(expandedServerId === server.server_id ? null : server.server_id)}>
+                                  {server.configurations.length} · {expandedServerId === server.server_id ? "Hide" : "View"}
+                                </button>
+                              </TableCell>
+                            </TableRow>
+                            {expandedServerId === server.server_id && <TableRow>
+                              <TableCell colSpan={9} className="bg-muted/40">
+                                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                                  {server.configurations.map((config) => <div key={`${config.model}:${config.gpu_count}`} className="rounded-lg border border-border bg-card p-3 text-xs leading-5">
+                                    <strong className="text-foreground">{config.gpu_count}× {config.model}</strong>
+                                    <div className="text-muted-foreground">{config.first_seen.slice(0, 10)} to {config.last_seen.slice(0, 10)}</div>
+                                    <div>Est. total {money(config.estimated_gross_usd, 2)} · {money(config.average_gross_per_listed_hour, 4)}/listed hr</div>
+                                    <div className="text-muted-foreground">{config.rented_samples}/{config.listed_samples} rented samples · {config.priced_samples} priced samples</div>
+                                  </div>)}
+                                </div>
+                              </TableCell>
+                            </TableRow>}
+                          </Fragment>)}
+                        </TableBody>
+                      </Table>
+                      {!serverHistoryLoading && !serverHistory?.servers.length && <p className="p-6 text-sm text-muted-foreground">No tracked servers match this search yet.</p>}
+                    </div>
+                    <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                      <span>{serverHistoryLoading ? "Loading…" : serverHistory ? `Page ${serverHistory.page} of ${Math.max(1, Math.ceil(serverHistory.total / serverHistory.page_size))}` : "Awaiting first capture"}</span>
+                      <div className="flex gap-2">
+                        <Button variant="outline" size="sm" disabled={serverHistoryPage <= 1 || serverHistoryLoading} onClick={() => { setServerHistoryPage((page) => page - 1); setServerHistory(null); setServerHistoryLoading(true); setExpandedServerId(null); }}>Previous</Button>
+                        <Button variant="outline" size="sm" disabled={!serverHistory || serverHistoryPage * serverHistory.page_size >= serverHistory.total || serverHistoryLoading} onClick={() => { setServerHistoryPage((page) => page + 1); setServerHistory(null); setServerHistoryLoading(true); setExpandedServerId(null); }}>Next</Button>
+                      </div>
+                    </div>
+                  </> : <p className="text-sm text-muted-foreground">The cloud server history starts when the new collector is deployed. The local archive is not backfilled into it.</p>}
                 </CardContent>
               </Card>
               <Card className="border-border bg-card shadow-none">
@@ -1867,13 +2014,13 @@ function App() {
                   </CardHeader>
                   <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                     <p>
-                      Every hour, the collector requests Clore’s public
+                      Every half hour, the cloud collector requests Clore’s public
                       marketplace feed and records free GPUs, posted price, RAM,
                       reliability, and country for homogeneous desktop GeForce
                       RTX 30, 40, and 50 series servers. Workstation, datacenter,
                       laptop, and mixed GPU hosts are excluded.
                       {CLOUD_MODE
-                        ? " Cloud history keeps 180 days of compact hourly observations, longer daily trends, and one day of server-level rows."
+                        ? " Cloud history keeps 90 days of compact half-hour observations, daily trends from inception, one day of server-level rows, and cumulative estimates for each observed server."
                         : " The local database also keeps compressed original source rows."}
                     </p>
                     <p>
@@ -1931,8 +2078,8 @@ function App() {
                   </CardHeader>
                   <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                     <p>Each hour, we record published host reward and market price, running hosts, queued available hosts, and queued jobs for desktop RTX 30/40/50 pools. Premium and Community markets remain separate. The RTX 5070 pool includes 5070 Ti hosts.</p>
-                    <p>Working share is running ÷ (running + queued hosts), averaged across saved hourly samples for each UTC day. The market list’s available/total fraction uses queued hosts over active hosts, so one minus that fraction matches the instantaneous working share. Idle or offline registrations are outside this denominator. A queued job signals demand pressure, not a guaranteed amount of future paid work.</p>
-                    <p>Published host reward applies only while a job runs. Our active-host gross proxy multiplies that reward by each hourly working share, then averages those products by UTC day. The reward is after Nosana’s network fee but before electricity and hardware costs. The proxy excludes offline or unlisted hosts and cannot forecast one host’s paid-hour utilization.</p>
+                    <p>Working share is running ÷ (running + queued hosts), averaged across saved captures for each UTC day. The market list’s available/total fraction uses queued hosts over active hosts, so one minus that fraction matches the instantaneous working share. Idle or offline registrations are outside this denominator. A queued job signals demand pressure, not a guaranteed amount of future paid work.</p>
+                    <p>Published host reward applies only while a job runs. Our active-host gross proxy multiplies that reward by each captured working share, then averages those products by UTC day. The reward is after Nosana’s network fee but before electricity and hardware costs. The proxy excludes offline or unlisted hosts and cannot forecast one host’s paid-hour utilization.</p>
                     <SourceLink href="https://explore.nosana.com/markets">Nosana Explore</SourceLink>
                   </CardContent>
                 </Card>
@@ -1943,19 +2090,22 @@ function App() {
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm leading-6 text-muted-foreground">
                   <p>
-                    <strong className="text-foreground">Clore estimate:</strong> For each hourly capture and GPU model, sort priced single GPU listings by posted on-demand USD/GPU-hour. Select the lowest 25%, 33.3%, or 50% by the corresponding ranked ask, including ties at the cutoff. Add each rented listing’s posted hourly ask and zero for each available listing, then divide by the number of kept listings. The daily point averages those hourly values. This is gross before platform fees, electricity, and hardware costs.
+                    <strong className="text-foreground">Clore estimate:</strong> For each capture and GPU model, sort priced single GPU listings by posted on-demand USD/GPU-hour. Select the lowest 25%, 33.3%, or 50% by the corresponding ranked ask, including ties at the cutoff. Add each rented listing’s posted hourly ask and zero for each available listing, then divide by the number of kept listings. The daily point averages those captured values. This is gross before platform fees, electricity, and hardware costs.
                   </p>
                   <p>
                     The low-price cohorts change with the market. Listed asks may differ from contract prices; server specifications, spot rentals, downtime, and unlisted machines are not controlled. The 25% series retains its existing history; the 33.3% and 50% series begin with newly captured data, so earlier days show gaps. A market cohort is not a forecast for one host.
                   </p>
                   <p>
+                    <strong className="text-foreground">Individual Clore servers:</strong> From the new collector’s start, each priced, listed half-hour contributes posted USD/GPU-hour × rented GPU count × 0.5 hours to an estimated gross total. Available GPUs contribute zero; absent listings and failed captures are unknown. Average gross per priced listed hour divides the total by priced listed samples × 0.5 hours. Records are separated by server ID, GPU model, and GPU count, then summed for the server’s overall total. The historical table includes servers absent from the latest capture. Neither the total nor the average is an audited payout.
+                  </p>
+                  <p>
                     <strong className="text-foreground">Salad network average:</strong> One daily reading of the Network Monitor’s average across Chefs with this GPU. Salad says spending more hours Chopping raises earnings and that waiting between jobs is normal, which supports idle time while online affecting this rate. Its exact averaging denominator is not published. Salad’s separate seven-day earnings page explicitly includes waiting hours; this chart currently uses the Network Monitor. Neither figure counts hours when your machine is offline.
                   </p>
                   <p>
-                    <strong className="text-foreground">Nosana active-host proxy:</strong> For each hourly Premium or Community market snapshot, multiply the published host reward per running hour by running hosts ÷ (running + queued hosts). The daily point averages those hourly products. A queued host counts as zero for that instant. The calculation assumes active hosts share work in proportion to the sampled running fraction; queue position, job duration, hardware requirements, host eligibility, and offline time can make one host’s results differ substantially.
+                    <strong className="text-foreground">Nosana active-host proxy:</strong> For each Premium or Community market snapshot, multiply the published host reward per running hour by running hosts ÷ (running + queued hosts). The daily point averages those captured products. A queued host counts as zero for that instant. The calculation assumes active hosts share work in proportion to the sampled running fraction; queue position, job duration, hardware requirements, host eligibility, and offline time can make one host’s results differ substantially.
                   </p>
                   <p>
-                    The 3/7/30-day buttons average available daily points separately for each series. Missing days are excluded and the current UTC day is incomplete. These series use different populations and are not audited host earnings.
+                    Each period choice, including All, averages available daily points separately for each series. Missing days are excluded and the current UTC day is incomplete. These series use different populations and are not audited host earnings.
                   </p>
                 </CardContent>
               </Card>
